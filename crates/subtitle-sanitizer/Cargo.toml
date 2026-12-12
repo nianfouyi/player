@@ -1,0 +1,10 @@
+[package]
+name = "av-subtitle-sanitizer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+av-core-types = { workspace = true }
+regex = { workspace = true }
+tracing = { workspace = true }

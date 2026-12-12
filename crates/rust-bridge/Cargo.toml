@@ -1,0 +1,26 @@
+[package]
+name = "av-rust-bridge"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[[bin]]
+name = "av-backend"
+path = "src/bin/av_backend.rs"
+
+[dependencies]
+av-core-types = { workspace = true }
+av-audio-pipeline = { workspace = true }
+av-subtitle-sanitizer = { workspace = true }
+av-ai-engine = { workspace = true }
+av-model-manager = { workspace = true }
+av-scheduler = { workspace = true }
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+directories = { workspace = true }

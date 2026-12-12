@@ -1,0 +1,5 @@
+rust_input: crate::api
+rust_root: ../../crates/rust-bridge
+dart_output: lib/bridge/generated
+dart_entrypoint_class_name: AvRustLib
+full_dep: true

@@ -1,0 +1,27 @@
+[package]
+name = "av-ai-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = []
+# Placeholder/cfg hooks for C++ FFI bindings (whisper-rs / llama-cpp-2) so default
+# builds stay fast and dependency-light without requiring CMake/CUDA toolchains.
+native-whisper = []
+native-llama = []
+
+[[bin]]
+name = "av-ai-worker"
+path = "src/bin/av_ai_worker.rs"
+
+[dependencies]
+av-core-types = { workspace = true }
+tokio = { workspace = true }
+async-trait = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+reqwest = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+uuid = { workspace = true }

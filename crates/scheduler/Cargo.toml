@@ -1,0 +1,24 @@
+[package]
+name = "av-scheduler"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+av-core-types = { workspace = true }
+av-audio-pipeline = { workspace = true }
+av-subtitle-sanitizer = { workspace = true }
+tokio = { workspace = true }
+tokio-util = { workspace = true }
+rusqlite = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+
+[dev-dependencies]
+av-ai-engine = { workspace = true }
+async-trait = { workspace = true }

@@ -1,0 +1,53 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/core-types",
+    "crates/audio-pipeline",
+    "crates/subtitle-sanitizer",
+    "crates/ai-engine",
+    "crates/model-manager",
+    "crates/scheduler",
+    "crates/rust-bridge",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["AV Player Contributors"]
+
+[workspace.dependencies]
+# Async & Concurrency
+tokio = { version = "1.40", features = ["full"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+async-trait = "0.1"
+futures = "0.3"
+
+# Serialization & Errors
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+anyhow = "1.0"
+
+# Logging & Utilities
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+regex = "1.11"
+sha2 = "0.10"
+hex = "0.4"
+uuid = { version = "1.10", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+directories = "5.0"
+
+# Storage & Networking
+rusqlite = { version = "0.32", features = ["bundled"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "json"] }
+
+# Internal crates
+av-core-types = { path = "crates/core-types" }
+av-audio-pipeline = { path = "crates/audio-pipeline" }
+av-subtitle-sanitizer = { path = "crates/subtitle-sanitizer" }
+av-ai-engine = { path = "crates/ai-engine" }
+av-model-manager = { path = "crates/model-manager" }
+av-scheduler = { path = "crates/scheduler" }
+av-rust-bridge = { path = "crates/rust-bridge" }
