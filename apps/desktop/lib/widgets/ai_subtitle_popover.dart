@@ -1,5 +1,3 @@
-import 'dart:ui';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -7,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../models/player_models.dart';
 import '../state/player_controller.dart';
 import '../theme/cinema_theme.dart';
+import 'liquid_glass.dart';
 
 /// Sleek floating popover card covering 80% of daily AI subtitle controls:
 /// master toggle, preset, sensitivity, NVV folding, layout, translation style,
@@ -60,316 +59,348 @@ class _AiSubtitlePopoverState extends State<AiSubtitlePopover> {
     final controller = context.watch<PlayerController>();
     final cfg = controller.config;
 
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(16),
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 22, sigmaY: 22),
-        child: Container(
-          width: 368,
-          decoration: BoxDecoration(
-            color: CinemaColors.surface.withAlpha(238),
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: CinemaColors.borderStrong),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x99000000),
-                blurRadius: 28,
-                offset: Offset(0, 12),
+    return LiquidGlassSurface(
+      width: 376,
+      borderRadius: 24,
+      blurSigma: 36,
+      tintColor: CinemaColors.glassSurfaceDense,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header + Master Toggle
+          Row(
+            children: [
+              Container(
+                width: 32,
+                height: 32,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(999),
+                  color: cfg.enabled
+                      ? CinemaColors.emerald.withAlpha(32)
+                      : const Color(0x120F172A),
+                  border: Border.all(
+                    color: cfg.enabled
+                        ? CinemaColors.emerald.withAlpha(90)
+                        : CinemaColors.borderSubtle,
+                    width: 0.9,
+                  ),
+                  boxShadow: cfg.enabled
+                      ? [
+                          BoxShadow(
+                            color: CinemaColors.emerald.withAlpha(42),
+                            blurRadius: 10,
+                          ),
+                        ]
+                      : null,
+                ),
+                child: Icon(
+                  Icons.auto_awesome_rounded,
+                  size: 16,
+                  color: cfg.enabled
+                      ? CinemaColors.emerald
+                      : CinemaColors.textMuted,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'AI 离线日语字幕',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        color: CinemaColors.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      cfg.enabled
+                          ? '纯本地推理 · 已完成 ${controller.completionPercent}%'
+                          : '已关闭本地识别与字幕叠加',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: CinemaColors.textSecondary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Switch.adaptive(
+                value: cfg.enabled,
+                activeThumbColor: CinemaColors.emerald,
+                onChanged: (_) => controller.toggleAi(),
               ),
             ],
           ),
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
+
+          const SizedBox(height: 12),
+          const Divider(height: 1, color: CinemaColors.borderSubtle),
+          const SizedBox(height: 12),
+
+          // Bilingual Layout (Most frequent visual control)
+          const _SectionLabel(title: '字幕排版'),
+          const SizedBox(height: 6),
+          LiquidGlassSegmentedControl<BilingualLayout>(
+            values: BilingualLayout.values,
+            selected: cfg.bilingualLayout,
+            labelBuilder: (e) => e.label,
+            onSelected: controller.setBilingualLayout,
+          ),
+
+          const SizedBox(height: 12),
+
+          // Preset segmented selector
+          _SectionLabel(
+            title: '识别模式',
+            trailing: cfg.preset.description,
+          ),
+          const SizedBox(height: 6),
+          LiquidGlassSegmentedControl<PresetMode>(
+            values: PresetMode.values,
+            selected: cfg.preset,
+            labelBuilder: (e) => e.label,
+            onSelected: controller.setPreset,
+          ),
+
+          const SizedBox(height: 12),
+
+          // ±100ms Subtitle Timing Offset Stepper
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+            decoration: BoxDecoration(
+              color: const Color(0x100F172A),
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(
+                color: Colors.white.withAlpha(170),
+                width: 0.85,
+              ),
+            ),
+            child: Row(
               children: [
-                // Header + Master Toggle
-                Row(
-                  children: [
-                    Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: cfg.enabled
-                            ? CinemaColors.emerald.withAlpha(32)
-                            : Colors.white.withAlpha(14),
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Icon(
-                        Icons.auto_awesome_rounded,
-                        size: 16,
-                        color: cfg.enabled
-                            ? CinemaColors.emerald
-                            : CinemaColors.textMuted,
-                      ),
+                const Expanded(
+                  child: Text(
+                    '字幕偏移 ([ / ])',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: CinemaColors.textPrimary,
                     ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'AI 离线日语字幕',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: CinemaColors.textPrimary,
-                            ),
-                          ),
-                          Text(
-                            cfg.enabled
-                                ? '纯本地推理 · 已完成 ${controller.completionPercent}%'
-                                : '已关闭本地识别与字幕叠加',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: CinemaColors.textSecondary,
-                            ),
+                  ),
+                ),
+                _StepButton(
+                  label: '-100',
+                  onTap: () => controller.adjustOffsetMs(-100),
+                ),
+                const SizedBox(width: 6),
+                InkWell(
+                  onTap: controller.resetOffsetMs,
+                  borderRadius: BorderRadius.circular(999),
+                  child: Tooltip(
+                    message: '点击归零',
+                    child: Container(
+                      width: 68,
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withAlpha(210),
+                        borderRadius: BorderRadius.circular(999),
+                        border: Border.all(
+                          color: Colors.white,
+                          width: 0.85,
+                        ),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x120F172A),
+                            blurRadius: 4,
+                            offset: Offset(0, 1),
                           ),
                         ],
                       ),
-                    ),
-                    Switch.adaptive(
-                      value: cfg.enabled,
-                      activeThumbColor: CinemaColors.emerald,
-                      onChanged: (_) => controller.toggleAi(),
-                    ),
-                  ],
-                ),
-
-                const SizedBox(height: 12),
-                const Divider(height: 1, color: CinemaColors.borderSubtle),
-                const SizedBox(height: 12),
-
-                // Bilingual Layout (Most frequent visual control)
-                const _SectionLabel(title: '字幕排版'),
-                const SizedBox(height: 6),
-                _SegmentedStrip<BilingualLayout>(
-                  values: BilingualLayout.values,
-                  selected: cfg.bilingualLayout,
-                  labelBuilder: (e) => e.label,
-                  onSelected: controller.setBilingualLayout,
-                ),
-
-                const SizedBox(height: 12),
-
-                // Preset segmented selector
-                _SectionLabel(
-                  title: '识别模式',
-                  trailing: cfg.preset.description,
-                ),
-                const SizedBox(height: 6),
-                _SegmentedStrip<PresetMode>(
-                  values: PresetMode.values,
-                  selected: cfg.preset,
-                  labelBuilder: (e) => e.label,
-                  onSelected: controller.setPreset,
-                ),
-
-                const SizedBox(height: 12),
-
-                // ±100ms Subtitle Timing Offset Stepper
-                Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withAlpha(8),
-                    borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: CinemaColors.borderSubtle),
-                  ),
-                  child: Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          '字幕偏移 ([ / ])',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: CinemaColors.textPrimary,
-                          ),
-                        ),
-                      ),
-                      _StepButton(
-                        label: '-100',
-                        onTap: () => controller.adjustOffsetMs(-100),
-                      ),
-                      const SizedBox(width: 6),
-                      InkWell(
-                        onTap: controller.resetOffsetMs,
-                        borderRadius: BorderRadius.circular(6),
-                        child: Tooltip(
-                          message: '点击归零',
-                          child: Container(
-                            width: 68,
-                            padding: const EdgeInsets.symmetric(vertical: 5),
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: CinemaColors.canvas.withAlpha(180),
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              '${cfg.subtitleOffsetMs > 0 ? '+' : ''}${cfg.subtitleOffsetMs} ms',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: cfg.subtitleOffsetMs == 0
-                                    ? CinemaColors.textSecondary
-                                    : CinemaColors.sky,
-                                fontFeatures: const [
-                                  FontFeature.tabularFigures(),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      _StepButton(
-                        label: '+100',
-                        onTap: () => controller.adjustOffsetMs(100),
-                      ),
-                    ],
-                  ),
-                ),
-
-                const SizedBox(height: 10),
-
-                // Collapsible Advanced Settings (Sensitivity, Style, NVV, Auto-Export)
-                InkWell(
-                  onTap: () => setState(() => _showAdvanced = !_showAdvanced),
-                  borderRadius: BorderRadius.circular(8),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 4),
-                    child: Row(
-                      children: [
-                        Icon(
-                          _showAdvanced
-                              ? Icons.keyboard_arrow_down_rounded
-                              : Icons.keyboard_arrow_right_rounded,
-                          size: 16,
-                          color: CinemaColors.textSecondary,
-                        ),
-                        const SizedBox(width: 4),
-                        const Text(
-                          '更多识别与翻译选项',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w500,
-                            color: CinemaColors.textSecondary,
-                          ),
-                        ),
-                        const Spacer(),
-                        Text(
-                          '${cfg.sensitivity.label} · ${cfg.translationStyle.label}',
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            color: CinemaColors.textMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-
-                if (_showAdvanced) ...[
-                  const SizedBox(height: 10),
-                  _SectionLabel(
-                    title: '日语识别灵敏度',
-                    trailing: cfg.sensitivity.description,
-                  ),
-                  const SizedBox(height: 6),
-                  _SegmentedStrip<SensitivityLevel>(
-                    values: SensitivityLevel.values,
-                    selected: cfg.sensitivity,
-                    labelBuilder: (e) => e.label,
-                    onSelected: controller.setSensitivity,
-                  ),
-                  const SizedBox(height: 10),
-                  _SectionLabel(
-                    title: '中文译文风格',
-                    trailing: cfg.translationStyle.description,
-                  ),
-                  const SizedBox(height: 6),
-                  _SegmentedStrip<TranslationStyle>(
-                    values: TranslationStyle.values,
-                    selected: cfg.translationStyle,
-                    labelBuilder: (e) => e.label,
-                    onSelected: controller.setTranslationStyle,
-                  ),
-                  const SizedBox(height: 10),
-                  _CompactSwitchRow(
-                    title: '折叠纯拟声/叹词 (NVV)',
-                    subtitle: '自动折叠重复喘息、拟声词与幻觉短句',
-                    value: cfg.foldNonVerbal,
-                    onChanged: controller.setFoldNonVerbal,
-                  ),
-                  const SizedBox(height: 6),
-                  _CompactSwitchRow(
-                    title: '全片完成后自动导出 .srt',
-                    subtitle: '无痕模式下自动跳过磁盘写入',
-                    value: cfg.autoExportSrt,
-                    onChanged: controller.setAutoExportSrt,
-                  ),
-                ],
-
-                const SizedBox(height: 12),
-
-                // Footer action buttons
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: controller.segments.isEmpty
-                            ? null
-                            : () => _handleExportSrt(context, controller),
-                        style: OutlinedButton.styleFrom(
-                          foregroundColor: CinemaColors.textPrimary,
-                          side: const BorderSide(
-                            color: CinemaColors.borderStrong,
-                          ),
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        icon: const Icon(Icons.download_rounded, size: 16),
-                        label: const Text(
-                          '导出 .srt',
-                          style: TextStyle(fontSize: 12.5),
+                      child: Text(
+                        '${cfg.subtitleOffsetMs > 0 ? '+' : ''}${cfg.subtitleOffsetMs} ms',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: cfg.subtitleOffsetMs == 0
+                              ? CinemaColors.textSecondary
+                              : CinemaColors.sky,
+                          fontFeatures: const [
+                            FontFeature.tabularFigures(),
+                          ],
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: () {
-                          widget.onClose();
-                          widget.onOpenModelManager();
-                        },
-                        style: FilledButton.styleFrom(
-                          backgroundColor: CinemaColors.emerald.withAlpha(28),
-                          foregroundColor: CinemaColors.emerald,
-                          padding: const EdgeInsets.symmetric(vertical: 10),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        icon: const Icon(Icons.memory_rounded, size: 16),
-                        label: const Text(
-                          '模型管家',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _StepButton(
+                  label: '+100',
+                  onTap: () => controller.adjustOffsetMs(100),
                 ),
               ],
             ),
           ),
-        ),
+
+          const SizedBox(height: 10),
+
+          // Collapsible Advanced Settings (Sensitivity, Style, NVV, Auto-Export)
+          InkWell(
+            onTap: () => setState(() => _showAdvanced = !_showAdvanced),
+            borderRadius: BorderRadius.circular(8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(
+                children: [
+                  Icon(
+                    _showAdvanced
+                        ? Icons.keyboard_arrow_down_rounded
+                        : Icons.keyboard_arrow_right_rounded,
+                    size: 16,
+                    color: CinemaColors.textSecondary,
+                  ),
+                  const SizedBox(width: 4),
+                  const Text(
+                    '更多识别与翻译选项',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w500,
+                      color: CinemaColors.textSecondary,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    cfg.audioEnhancement == AudioEnhancementMode.standard
+                        ? '${cfg.sensitivity.label} · ${cfg.translationStyle.label}'
+                        : '${cfg.audioEnhancement.label} · ${cfg.sensitivity.label}',
+                    style: const TextStyle(
+                      fontSize: 10.5,
+                      color: CinemaColors.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+
+          if (_showAdvanced) ...[
+            const SizedBox(height: 10),
+            _SectionLabel(
+              title: '人声增强',
+              trailing: cfg.audioEnhancement.description,
+            ),
+            const SizedBox(height: 6),
+            LiquidGlassSegmentedControl<AudioEnhancementMode>(
+              values: AudioEnhancementMode.values,
+              selected: cfg.audioEnhancement,
+              labelBuilder: (e) => e.label,
+              onSelected: controller.setAudioEnhancement,
+            ),
+            const SizedBox(height: 10),
+            _SectionLabel(
+              title: '日语识别灵敏度',
+              trailing: cfg.sensitivity.description,
+            ),
+            const SizedBox(height: 6),
+            LiquidGlassSegmentedControl<SensitivityLevel>(
+              values: SensitivityLevel.values,
+              selected: cfg.sensitivity,
+              labelBuilder: (e) => e.label,
+              onSelected: controller.setSensitivity,
+            ),
+            const SizedBox(height: 10),
+            _SectionLabel(
+              title: '中文译文风格',
+              trailing: cfg.translationStyle.description,
+            ),
+            const SizedBox(height: 6),
+            LiquidGlassSegmentedControl<TranslationStyle>(
+              values: TranslationStyle.values,
+              selected: cfg.translationStyle,
+              labelBuilder: (e) => e.label,
+              onSelected: controller.setTranslationStyle,
+            ),
+            const SizedBox(height: 10),
+            _CompactSwitchRow(
+              title: '折叠纯拟声/叹词 (NVV)',
+              subtitle: '自动折叠重复喘息、拟声词与幻觉短句',
+              value: cfg.foldNonVerbal,
+              onChanged: controller.setFoldNonVerbal,
+            ),
+            const SizedBox(height: 6),
+            _CompactSwitchRow(
+              title: '全片完成后自动导出 .srt',
+              subtitle: '无痕模式下自动跳过磁盘写入',
+              value: cfg.autoExportSrt,
+              onChanged: controller.setAutoExportSrt,
+            ),
+          ],
+
+          const SizedBox(height: 12),
+
+          // Footer action buttons
+          Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: controller.segments.isEmpty
+                      ? null
+                      : () => _handleExportSrt(context, controller),
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white.withAlpha(165),
+                    foregroundColor: CinemaColors.textPrimary,
+                    disabledForegroundColor:
+                        CinemaColors.textMuted.withAlpha(135),
+                    side: const BorderSide(
+                      color: CinemaColors.borderStrong,
+                      width: 0.9,
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.download_rounded, size: 16),
+                  label: const Text(
+                    '导出 .srt',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.tonalIcon(
+                  onPressed: () {
+                    widget.onClose();
+                    widget.onOpenModelManager();
+                  },
+                  style: FilledButton.styleFrom(
+                    backgroundColor: CinemaColors.sky.withAlpha(28),
+                    foregroundColor: CinemaColors.sky,
+                    side: BorderSide(
+                      color: CinemaColors.sky.withAlpha(82),
+                      width: 0.9,
+                    ),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(Icons.memory_rounded, size: 16),
+                  label: const Text(
+                    '模型管家',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
@@ -408,68 +439,6 @@ class _SectionLabel extends StatelessWidget {
           ),
         ],
       ],
-    );
-  }
-}
-
-class _SegmentedStrip<T> extends StatelessWidget {
-  const _SegmentedStrip({
-    required this.values,
-    required this.selected,
-    required this.labelBuilder,
-    required this.onSelected,
-  });
-
-  final List<T> values;
-  final T selected;
-  final String Function(T) labelBuilder;
-  final ValueChanged<T> onSelected;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(
-        color: CinemaColors.canvas.withAlpha(190),
-        borderRadius: BorderRadius.circular(9),
-        border: Border.all(color: CinemaColors.borderSubtle),
-      ),
-      child: Row(
-        children: values.map((item) {
-          final active = item == selected;
-          return Expanded(
-            child: GestureDetector(
-              onTap: () => onSelected(item),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 140),
-                padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
-                decoration: BoxDecoration(
-                  color: active
-                      ? CinemaColors.surfaceElevated
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(7),
-                  border: active
-                      ? Border.all(color: CinemaColors.emerald.withAlpha(110))
-                      : null,
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  labelBuilder(item),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                    color: active
-                        ? CinemaColors.emerald
-                        : CinemaColors.textSecondary,
-                  ),
-                ),
-              ),
-            ),
-          );
-        }).toList(),
-      ),
     );
   }
 }
@@ -536,13 +505,23 @@ class _StepButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(999),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
         decoration: BoxDecoration(
-          color: CinemaColors.surfaceElevated,
-          borderRadius: BorderRadius.circular(6),
-          border: Border.all(color: CinemaColors.borderSubtle),
+          color: Colors.white.withAlpha(200),
+          borderRadius: BorderRadius.circular(999),
+          border: Border.all(
+            color: Colors.white,
+            width: 0.85,
+          ),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x140F172A),
+              blurRadius: 4,
+              offset: Offset(0, 1),
+            ),
+          ],
         ),
         child: Text(
           label,

@@ -43,6 +43,7 @@ pub enum ModelKind {
     Vad,
     AsrJapanese,
     TranslatorJaZh,
+    AudioEnhancement,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

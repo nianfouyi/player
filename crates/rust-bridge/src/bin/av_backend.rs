@@ -307,6 +307,17 @@ async fn handle_request(req: RpcRequest, stdout: SharedStdout) {
                 Err(e) => send_err(&stdout, id, e.to_string()).await,
             }
         }
+        "get_config" => match api::get_config() {
+            Ok(cfg) => {
+                send_ok(
+                    &stdout,
+                    id,
+                    serde_json::to_value(cfg).unwrap_or(Value::Null),
+                )
+                .await
+            }
+            Err(e) => send_err(&stdout, id, e.to_string()).await,
+        },
         "update_config" => {
             let Some(cfg_val) = params.get("config") else {
                 send_err(&stdout, id, "Missing config").await;

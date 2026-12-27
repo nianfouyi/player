@@ -31,7 +31,7 @@ impl ModelManager {
     /// Creates a `ModelManager` with a custom model catalog (useful for tests or custom builds).
     pub fn with_catalog(models_dir: PathBuf, catalog: Vec<ModelSpec>) -> Self {
         let http_client = reqwest::Client::builder()
-            .user_agent("av-player-model-manager/0.1")
+            .user_agent("kotosub-model-manager/0.1")
             .connect_timeout(Duration::from_secs(20))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
@@ -45,10 +45,10 @@ impl ModelManager {
 
     /// Returns the default platform-appropriate models directory.
     pub fn default_models_dir() -> PathBuf {
-        if let Some(proj_dirs) = ProjectDirs::from("com", "avplayer", "av_player") {
+        if let Some(proj_dirs) = ProjectDirs::from("com", "kotosub", "kotosub") {
             return proj_dirs.data_local_dir().join("models");
         }
-        PathBuf::from(".av_player").join("models")
+        PathBuf::from(".kotosub").join("models")
     }
 
     pub fn models_dir(&self) -> &Path {

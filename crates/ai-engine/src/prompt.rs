@@ -497,15 +497,57 @@ fn strip_translation_label_prefix(line: &str) -> &str {
         "中文:",
         "中：",
         "中:",
+        "日文：",
+        "日文:",
+        "日语：",
+        "日语:",
+        "日：",
+        "日:",
+        "原文：",
+        "原文:",
+        "台词：",
+        "台词:",
         "Translation:",
         "Translation：",
+        "Chinese:",
+        "Chinese：",
+        "ZH:",
+        "ZH：",
+        "JA:",
+        "JA：",
     ];
-    for prefix in PREFIXES {
-        if let Some(rest) = line.strip_prefix(prefix) {
-            return rest.trim();
+
+    let mut current = line.trim();
+
+    // If the model accidentally echoed `"日：... 中：..."` on one line, keep only the Chinese half.
+    if current.starts_with("日：")
+        || current.starts_with("日:")
+        || current.starts_with("日文：")
+        || current.starts_with("原文：")
+    {
+        for marker in ["中：", "中:", "译文：", "译文:", "中文：", "中文:"] {
+            if let Some(pos) = current.rfind(marker) {
+                let candidate = current[pos + marker.len()..].trim();
+                if !candidate.is_empty() {
+                    current = candidate;
+                    break;
+                }
+            }
         }
     }
-    line
+
+    loop {
+        let prev = current;
+        for prefix in PREFIXES {
+            if let Some(rest) = current.strip_prefix(prefix) {
+                current = rest.trim();
+            }
+        }
+        if current == prev {
+            break;
+        }
+    }
+    current
 }
 
 /// Builds `(system_prompt, user_prompt)` for contextual Japanese -> Simplified Chinese

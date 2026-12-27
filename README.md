@@ -1,4 +1,4 @@
-# AV Player — 离线日语→中文 AI 字幕桌面视频播放器
+# KotoSub（言幕）— 离线日语→中文 AI 字幕桌面视频播放器
 
 参考 [WhisperJAV](https://github.com/meizhong986/WhisperJAV) 核心抗幻觉设计，采用 **Flutter (Dart + `media_kit` GPU 零拷贝 `libmpv` 纹理) + Rust（核心调度、音频/VAD/清洗、独立本地离线 AI Worker）** 实现的桌面端视频播放器。
 

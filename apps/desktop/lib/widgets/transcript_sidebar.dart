@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../models/player_models.dart';
 import '../state/player_controller.dart';
 import '../theme/cinema_theme.dart';
+import 'liquid_glass.dart';
 
 /// Collapsible 340px right bilingual transcript panel with JA/ZH search,
 /// smart auto-scroll with manual-scroll pause + "回到当前" pill, click-to-seek,
@@ -125,19 +126,16 @@ class _TranscriptSidebarState extends State<TranscriptSidebar> {
       }
     }
 
-    return Container(
+    return LiquidGlassSurface(
       width: 340,
-      decoration: const BoxDecoration(
-        color: CinemaColors.surface,
-        border: Border(
-          left: BorderSide(color: CinemaColors.borderSubtle),
-        ),
-      ),
+      borderRadius: 22,
+      blurSigma: 32,
+      tintColor: CinemaColors.glassSurface,
       child: Column(
         children: [
           // Header
           Padding(
-            padding: const EdgeInsets.fromLTRB(14, 14, 10, 10),
+            padding: const EdgeInsets.fromLTRB(16, 14, 14, 10),
             child: Row(
               children: [
                 const Icon(
@@ -156,11 +154,17 @@ class _TranscriptSidebarState extends State<TranscriptSidebar> {
                 ),
                 const SizedBox(width: 8),
                 Container(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2.5,
+                  ),
                   decoration: BoxDecoration(
-                    color: Colors.white.withAlpha(12),
-                    borderRadius: BorderRadius.circular(5),
+                    color: const Color(0x120F172A),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(
+                      color: const Color(0x1E0F172A),
+                      width: 0.8,
+                    ),
                   ),
                   child: Text(
                     '${controller.segments.length} 句',
@@ -175,7 +179,7 @@ class _TranscriptSidebarState extends State<TranscriptSidebar> {
             ),
           ),
 
-          // JA/ZH Keyword Search Bar
+          // JA/ZH Keyword Search Bar (macOS 26 pill-shaped frosted search field)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
             child: SizedBox(
@@ -213,24 +217,29 @@ class _TranscriptSidebarState extends State<TranscriptSidebar> {
                         )
                       : null,
                   filled: true,
-                  fillColor: CinemaColors.canvas.withAlpha(190),
-                  contentPadding: const EdgeInsets.symmetric(vertical: 0),
+                  fillColor: const Color(0x120F172A),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 0,
+                  ),
                   border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(9),
-                    borderSide: const BorderSide(
-                      color: CinemaColors.borderSubtle,
+                    borderRadius: BorderRadius.circular(999),
+                    borderSide: BorderSide(
+                      color: Colors.white.withAlpha(180),
+                      width: 0.9,
                     ),
                   ),
                   enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(9),
-                    borderSide: const BorderSide(
-                      color: CinemaColors.borderSubtle,
+                    borderRadius: BorderRadius.circular(999),
+                    borderSide: BorderSide(
+                      color: Colors.white.withAlpha(180),
+                      width: 0.9,
                     ),
                   ),
                   focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(9),
+                    borderRadius: BorderRadius.circular(999),
                     borderSide: const BorderSide(
-                      color: CinemaColors.emerald,
+                      color: CinemaColors.sky,
                       width: 1.2,
                     ),
                   ),
@@ -288,7 +297,7 @@ class _TranscriptSidebarState extends State<TranscriptSidebar> {
                     ),
                   ),
 
-                // Floating "回到当前" button when manual scroll paused auto-scroll
+                // Floating "回到当前" Liquid Glass pill when manual scroll paused auto-scroll
                 if (!_autoScrollEnabled &&
                     activeId != null &&
                     _query.isEmpty &&
@@ -298,40 +307,47 @@ class _TranscriptSidebarState extends State<TranscriptSidebar> {
                     left: 0,
                     right: 0,
                     child: Center(
-                      child: FilledButton.tonalIcon(
-                        onPressed: () {
-                          final idx =
-                              filtered.indexWhere((s) => s.id == activeId);
-                          setState(() {
-                            _autoScrollEnabled = true;
-                            _lastAutoScrolledId = activeId;
-                          });
-                          if (idx != -1) {
-                            _scrollToIndex(idx);
-                          }
-                        },
-                        style: FilledButton.styleFrom(
-                          backgroundColor:
-                              CinemaColors.surfaceElevated.withAlpha(245),
-                          foregroundColor: CinemaColors.emerald,
-                          side: BorderSide(
-                            color: CinemaColors.emerald.withAlpha(120),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 14,
-                            vertical: 8,
-                          ),
-                          elevation: 6,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(999),
-                          ),
-                        ),
-                        icon: const Icon(Icons.my_location_rounded, size: 14),
-                        label: const Text(
-                          '回到当前',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
+                      child: MouseRegion(
+                        cursor: SystemMouseCursors.click,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            final idx =
+                                filtered.indexWhere((s) => s.id == activeId);
+                            setState(() {
+                              _autoScrollEnabled = true;
+                              _lastAutoScrolledId = activeId;
+                            });
+                            if (idx != -1) {
+                              _scrollToIndex(idx);
+                            }
+                          },
+                          child: const LiquidGlassPill(
+                            blurSigma: 22,
+                            accentColor: CinemaColors.emerald,
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 7,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.my_location_rounded,
+                                  size: 14,
+                                  color: CinemaColors.emerald,
+                                ),
+                                SizedBox(width: 6),
+                                Text(
+                                  '回到当前',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: CinemaColors.emerald,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
                         ),
                       ),
@@ -343,11 +359,14 @@ class _TranscriptSidebarState extends State<TranscriptSidebar> {
 
           // Footer hint
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             decoration: const BoxDecoration(
-              color: CinemaColors.canvas,
+              color: Color(0x0A0F172A),
               border: Border(
-                top: BorderSide(color: CinemaColors.borderSubtle),
+                top: BorderSide(
+                  color: CinemaColors.borderSubtle,
+                  width: 0.8,
+                ),
               ),
             ),
             child: const Row(
@@ -419,18 +438,10 @@ class _CueCardState extends State<_CueCard> {
     final isTranslating = !hasZh && seg.status == SubtitleStatus.transcribed;
 
     final borderColor = widget.isActive
-        ? CinemaColors.emerald.withAlpha(155)
+        ? CinemaColors.emerald.withAlpha(125)
         : isLowConf
-            ? CinemaColors.amber.withAlpha(120)
-            : (_hovered
-                ? CinemaColors.borderStrong
-                : CinemaColors.borderSubtle);
-
-    final bgColor = widget.isActive
-        ? CinemaColors.emerald.withAlpha(22)
-        : (_hovered
-            ? CinemaColors.surfaceElevated.withAlpha(170)
-            : CinemaColors.canvas.withAlpha(115));
+            ? CinemaColors.amber.withAlpha(125)
+            : (_hovered ? Colors.white : Colors.white.withAlpha(180));
 
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
@@ -440,14 +451,29 @@ class _CueCardState extends State<_CueCard> {
         onDoubleTap: widget.isEditing ? null : widget.onDoubleTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
           margin: const EdgeInsets.only(bottom: 7),
           decoration: BoxDecoration(
-            color: bgColor,
-            borderRadius: BorderRadius.circular(10),
-            border: Border.all(color: borderColor),
+            color: widget.isActive
+                ? null
+                : (_hovered
+                    ? CinemaColors.glassCardHover
+                    : CinemaColors.glassCard),
+            gradient: widget.isActive
+                ? LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      CinemaColors.emerald.withAlpha(32),
+                      CinemaColors.emerald.withAlpha(14),
+                    ],
+                  )
+                : null,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: borderColor, width: 0.9),
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(9),
+            borderRadius: BorderRadius.circular(13),
             child: IntrinsicHeight(
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -647,11 +673,20 @@ class _InlineCueEditor extends StatelessWidget {
                 const TextStyle(fontSize: 11, color: CinemaColors.emerald),
             isDense: true,
             filled: true,
-            fillColor: CinemaColors.surface,
+            fillColor: Colors.white.withAlpha(210),
             contentPadding:
                 const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(7),
+              borderSide: const BorderSide(color: CinemaColors.borderSubtle),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(7),
+              borderSide: const BorderSide(color: CinemaColors.borderSubtle),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(7),
+              borderSide: const BorderSide(color: CinemaColors.sky, width: 1.2),
             ),
           ),
         ),
@@ -669,11 +704,20 @@ class _InlineCueEditor extends StatelessWidget {
                 const TextStyle(fontSize: 11, color: CinemaColors.textMuted),
             isDense: true,
             filled: true,
-            fillColor: CinemaColors.surface,
+            fillColor: Colors.white.withAlpha(210),
             contentPadding:
                 const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(7),
+              borderSide: const BorderSide(color: CinemaColors.borderSubtle),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(7),
+              borderSide: const BorderSide(color: CinemaColors.borderSubtle),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(7),
+              borderSide: const BorderSide(color: CinemaColors.sky, width: 1.2),
             ),
           ),
         ),
@@ -697,7 +741,7 @@ class _InlineCueEditor extends StatelessWidget {
               onPressed: onSave,
               style: FilledButton.styleFrom(
                 backgroundColor: CinemaColors.emerald,
-                foregroundColor: const Color(0xFF042015),
+                foregroundColor: Colors.white,
                 padding:
                     const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
                 minimumSize: Size.zero,

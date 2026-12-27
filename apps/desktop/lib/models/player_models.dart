@@ -100,6 +100,26 @@ enum MemoryMode {
   }
 }
 
+/// Audio denoising / neural vocal separation strategy applied before VAD and ASR.
+enum AudioEnhancementMode {
+  off('off', '关闭', '仅原始音频与音量均衡'),
+  standard('standard', '语音降噪', '抑制底噪与环境声（默认）'),
+  vocalSeparation('vocal_separation', '人声分离', 'ONNX 剥离 BGM 与伴奏');
+
+  const AudioEnhancementMode(this.wireValue, this.label, this.description);
+
+  final String wireValue;
+  final String label;
+  final String description;
+
+  static AudioEnhancementMode fromWire(String? raw) {
+    return AudioEnhancementMode.values.firstWhere(
+      (e) => e.wireValue == raw,
+      orElse: () => AudioEnhancementMode.standard,
+    );
+  }
+}
+
 /// Processing status of a logical time chunk in the Seek-First scheduler.
 enum CoverageState {
   pending('pending', '待识别'),
@@ -187,14 +207,16 @@ enum GpuBackend {
 
 /// Category of an offline AI model in the local bundle.
 enum ModelKind {
-  vad('vad', 'VAD 人声夹紧'),
-  asrJapanese('asr_japanese', '日语语音识别'),
-  translatorJaZh('translator_ja_zh', '日中离线翻译');
+  vad('vad', 'VAD 人声夹紧', 'VAD'),
+  asrJapanese('asr_japanese', '日语语音识别', '听写'),
+  translatorJaZh('translator_ja_zh', '日中离线翻译', '翻译'),
+  audioEnhancement('audio_enhancement', '人声增强', '增强');
 
-  const ModelKind(this.wireValue, this.label);
+  const ModelKind(this.wireValue, this.label, this.shortLabel);
 
   final String wireValue;
   final String label;
+  final String shortLabel;
 
   static ModelKind fromWire(String? value) {
     return ModelKind.values.firstWhere(
@@ -281,6 +303,7 @@ class PipelineConfig {
     this.chunkOverlapMs = 1000,
     this.seekDebounceMs = 800,
     this.memoryMode = MemoryMode.parallel,
+    this.audioEnhancement = AudioEnhancementMode.standard,
     this.selectedAsrModelId,
     this.selectedLlmModelId,
     this.customGlossary = const [],
@@ -299,6 +322,7 @@ class PipelineConfig {
   final int chunkOverlapMs;
   final int seekDebounceMs;
   final MemoryMode memoryMode;
+  final AudioEnhancementMode audioEnhancement;
   final String? selectedAsrModelId;
   final String? selectedLlmModelId;
   final List<GlossaryEntry> customGlossary;
@@ -317,6 +341,7 @@ class PipelineConfig {
     int? chunkOverlapMs,
     int? seekDebounceMs,
     MemoryMode? memoryMode,
+    AudioEnhancementMode? audioEnhancement,
     String? selectedAsrModelId,
     bool clearSelectedAsrModelId = false,
     String? selectedLlmModelId,
@@ -337,6 +362,7 @@ class PipelineConfig {
       chunkOverlapMs: chunkOverlapMs ?? this.chunkOverlapMs,
       seekDebounceMs: seekDebounceMs ?? this.seekDebounceMs,
       memoryMode: memoryMode ?? this.memoryMode,
+      audioEnhancement: audioEnhancement ?? this.audioEnhancement,
       selectedAsrModelId: clearSelectedAsrModelId
           ? null
           : (selectedAsrModelId ?? this.selectedAsrModelId),
@@ -365,6 +391,8 @@ class PipelineConfig {
       chunkOverlapMs: (json['chunk_overlap_ms'] as num?)?.toInt() ?? 1000,
       seekDebounceMs: (json['seek_debounce_ms'] as num?)?.toInt() ?? 800,
       memoryMode: MemoryMode.fromWire(json['memory_mode'] as String?),
+      audioEnhancement:
+          AudioEnhancementMode.fromWire(json['audio_enhancement'] as String?),
       selectedAsrModelId: json['selected_asr_model_id'] as String?,
       selectedLlmModelId: json['selected_llm_model_id'] as String?,
       customGlossary: rawGlossary.map(GlossaryEntry.fromJson).toList(),
@@ -385,6 +413,7 @@ class PipelineConfig {
         'chunk_overlap_ms': chunkOverlapMs,
         'seek_debounce_ms': seekDebounceMs,
         'memory_mode': memoryMode.wireValue,
+        'audio_enhancement': audioEnhancement.wireValue,
         'selected_asr_model_id': selectedAsrModelId,
         'selected_llm_model_id': selectedLlmModelId,
         'custom_glossary': customGlossary.map((e) => e.toJson()).toList(),
@@ -419,11 +448,12 @@ class SubtitleSegment {
   /// Matches `SubtitleSegment::is_low_confidence` in Rust core-types.
   bool get isLowConfidence => avgLogprob < -0.75 || noSpeechProb > 0.55;
 
-  /// Sanitized Chinese text with any stray LLM control tokens stripped, or `null` if empty.
+  /// Sanitized Chinese text with any stray LLM control tokens or leaked `日：`/`中：`
+  /// role prefixes stripped, or `null` if empty.
   String? get displayZhText {
     final raw = zhText;
     if (raw == null) return null;
-    final cleaned = sanitizeSubtitleDisplayText(raw);
+    final cleaned = sanitizeZhSubtitleDisplayText(raw);
     return cleaned.isEmpty ? null : cleaned;
   }
 
@@ -1113,4 +1143,124 @@ final RegExp _strayLlmControlTokenPattern = RegExp(
 /// Strips stray LLM end-of-text tokens that may appear in cached subtitle text.
 String sanitizeSubtitleDisplayText(String raw) {
   return raw.replaceAll(_strayLlmControlTokenPattern, '').trim();
+}
+
+final RegExp _leadingTranslationLabelPattern = RegExp(
+  r'^(?:(?:译文|翻译|中文|中|日文|日语|日|原文|台词|Translation|Chinese|ZH|JA)\s*[:：]\s*)+',
+  caseSensitive: false,
+);
+
+String sanitizeZhSubtitleDisplayText(String raw) {
+  var cleaned = sanitizeSubtitleDisplayText(raw);
+  if (cleaned.startsWith('日：') ||
+      cleaned.startsWith('日:') ||
+      cleaned.startsWith('日文：') ||
+      cleaned.startsWith('原文：')) {
+    for (final marker in const ['中：', '中:', '译文：', '译文:', '中文：', '中文:']) {
+      final idx = cleaned.lastIndexOf(marker);
+      if (idx != -1) {
+        final tail = cleaned.substring(idx + marker.length).trim();
+        if (tail.isNotEmpty) {
+          cleaned = tail;
+          break;
+        }
+      }
+    }
+  }
+  return cleaned.replaceFirst(_leadingTranslationLabelPattern, '').trim();
+}
+
+/// Persistent recent-video history entry stored in `recent_videos.json`.
+@immutable
+class RecentVideoEntry {
+  const RecentVideoEntry({
+    required this.filePath,
+    required this.fileName,
+    required this.durationMs,
+    required this.lastPositionMs,
+    required this.openedAtMs,
+  });
+
+  final String filePath;
+  final String fileName;
+  final int durationMs;
+  final int lastPositionMs;
+  final int openedAtMs;
+
+  double get progressRatio {
+    if (durationMs <= 0 || lastPositionMs <= 0) return 0.0;
+    return (lastPositionMs / durationMs).clamp(0.0, 1.0);
+  }
+
+  String get progressLabel {
+    if (durationMs <= 0) {
+      return lastPositionMs > 0 ? formatTimestampMs(lastPositionMs) : '未开始';
+    }
+    return '${formatTimestampMs(lastPositionMs)} / ${formatTimestampMs(durationMs)}';
+  }
+
+  String get relativeTimeLabel {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final diffSec = (nowMs - openedAtMs) ~/ 1000;
+    if (diffSec < 60) return '刚刚';
+    final diffMin = diffSec ~/ 60;
+    if (diffMin < 60) return '$diffMin 分钟前';
+    final diffHour = diffMin ~/ 60;
+    if (diffHour < 24) return '$diffHour 小时前';
+    final diffDay = diffHour ~/ 24;
+    if (diffDay == 1) return '昨天';
+    if (diffDay < 7) return '$diffDay 天前';
+    final dt = DateTime.fromMillisecondsSinceEpoch(openedAtMs);
+    final m = dt.month.toString().padLeft(2, '0');
+    final d = dt.day.toString().padLeft(2, '0');
+    return '$m-$d';
+  }
+
+  String get parentFolderName {
+    final normalized = filePath.replaceAll('\\', '/');
+    final parts = normalized.split('/').where((s) => s.isNotEmpty).toList();
+    if (parts.length < 2) return '';
+    return parts[parts.length - 2];
+  }
+
+  RecentVideoEntry copyWith({
+    String? filePath,
+    String? fileName,
+    int? durationMs,
+    int? lastPositionMs,
+    int? openedAtMs,
+  }) {
+    return RecentVideoEntry(
+      filePath: filePath ?? this.filePath,
+      fileName: fileName ?? this.fileName,
+      durationMs: durationMs ?? this.durationMs,
+      lastPositionMs: lastPositionMs ?? this.lastPositionMs,
+      openedAtMs: openedAtMs ?? this.openedAtMs,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'file_path': filePath,
+        'file_name': fileName,
+        'duration_ms': durationMs,
+        'last_position_ms': lastPositionMs,
+        'opened_at_ms': openedAtMs,
+      };
+
+  static RecentVideoEntry? fromJson(dynamic raw) {
+    if (raw is! Map) return null;
+    final map = Map<String, dynamic>.from(raw);
+    final filePath = (map['file_path'] as String?)?.trim() ?? '';
+    if (filePath.isEmpty) return null;
+    final rawName = (map['file_name'] as String?)?.trim() ?? '';
+    final normalized = filePath.replaceAll('\\', '/');
+    final fallbackName = normalized.split('/').last;
+    return RecentVideoEntry(
+      filePath: filePath,
+      fileName: rawName.isNotEmpty ? rawName : fallbackName,
+      durationMs: (map['duration_ms'] as num?)?.toInt() ?? 0,
+      lastPositionMs: (map['last_position_ms'] as num?)?.toInt() ?? 0,
+      openedAtMs: (map['opened_at_ms'] as num?)?.toInt() ?? 0,
+    );
+  }
 }

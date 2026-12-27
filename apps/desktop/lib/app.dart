@@ -15,7 +15,7 @@ class AvPlayerApp extends StatelessWidget {
     return ChangeNotifierProvider<PlayerController>.value(
       value: controller,
       child: MaterialApp(
-        title: 'AV Player — 离线日语 AI 字幕播放器',
+        title: 'KotoSub — 离线日语 AI 字幕播放器',
         debugShowCheckedModeBanner: false,
         themeMode: ThemeMode.dark,
         darkTheme: buildCinemaDarkTheme(),

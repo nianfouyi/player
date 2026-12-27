@@ -65,6 +65,7 @@ struct ActiveSession {
     last_saved_pos_ms: u64,
     last_saved_at: Instant,
     auto_exported: bool,
+    last_enhancement_warning: Option<String>,
     session_cancel: CancellationToken,
 }
 
@@ -249,6 +250,7 @@ impl SeekFirstScheduler {
             last_saved_pos_ms: initial_anchor_ms,
             last_saved_at: Instant::now(),
             auto_exported: false,
+            last_enhancement_warning: None,
             session_cancel: session_cancel.clone(),
         };
 
@@ -576,11 +578,14 @@ impl SeekFirstScheduler {
         self.stop_active_session();
     }
 
-    /// Explicitly unloads both ASR and LLM models (terminating resident
-    /// `whisper-server` / `llama-server` processes on app exit).
+    /// Explicitly unloads ASR, LLM, and audio enhancement models (terminating resident
+    /// `whisper-server` / `llama-server` processes and ONNX vocal separation sessions on app exit).
     pub async fn unload_models(&self) {
-        let (asr_res, llm_res) =
-            tokio::join!(self.asr.unload_model(), self.translator.unload_model());
+        let (asr_res, llm_res, _) = tokio::join!(
+            self.asr.unload_model(),
+            self.translator.unload_model(),
+            self.extractor.unload_enhancement_models(),
+        );
         if let Err(err) = asr_res {
             warn!("Failed to unload ASR model: {err}");
         }
@@ -858,7 +863,11 @@ async fn worker_loop(ctx: WorkerContext, session_id: String, session_cancel: Can
 
     // Keep models warm across video switches; only unload on explicit shutdown.
     if ctx.shutdown_requested.load(Ordering::SeqCst) {
-        let _ = tokio::join!(ctx.asr.unload_model(), ctx.translator.unload_model());
+        let _ = tokio::join!(
+            ctx.asr.unload_model(),
+            ctx.translator.unload_model(),
+            ctx.extractor.unload_enhancement_models(),
+        );
     }
 }
 
@@ -974,15 +983,43 @@ async fn process_chunk(
 
     let mut audio_chunk = run_cancellable(
         job_cancel,
-        ctx.extractor.extract_chunk(
+        ctx.extractor.extract_chunk_with_mode(
             &task.file_path,
             task.chunk_index,
             task.logical_start_ms,
             extract_logical_end_ms,
             cfg.chunk_overlap_ms,
+            cfg.audio_enhancement,
         ),
     )
     .await?;
+
+    if let Some(warning) = ctx.extractor.take_enhancement_warning() {
+        let should_emit = ctx
+            .state
+            .write()
+            .ok()
+            .and_then(|mut guard| {
+                let session = guard.as_mut()?;
+                if session.session_id == session_id
+                    && session.last_enhancement_warning.as_deref() != Some(warning.as_str())
+                {
+                    session.last_enhancement_warning = Some(warning.clone());
+                    Some(true)
+                } else {
+                    Some(false)
+                }
+            })
+            .unwrap_or(false);
+
+        if should_emit {
+            let _ = ctx.events_tx.send(SchedulerEvent::StatusMessage {
+                session_id: session_id.to_string(),
+                level: "warn".to_string(),
+                message: warning,
+            });
+        }
+    }
 
     if job_cancel.is_cancelled() {
         return Err(AvError::Cancelled);

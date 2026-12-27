@@ -1,10 +1,15 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use av_core_types::{resolve_tool_binary, AudioChunk, AudioExtractor, AvError, AvResult};
+use av_core_types::{
+    resolve_tool_binary, AudioChunk, AudioEnhancementMode, AudioExtractor, AvError, AvResult,
+};
 use tokio::process::Command;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
+
+use crate::mdx_vocal::{discover_mdx_vocal_model, OnnxMdxVocalSeparator, MDX_SAMPLE_RATE};
 
 fn configure_tokio_no_window(_cmd: &mut Command) {
     #[cfg(windows)]
@@ -91,7 +96,8 @@ pub fn discover_rnnoise_model(search_dirs: &[&Path]) -> Option<PathBuf> {
     None
 }
 
-/// Extracts 16kHz mono float32 PCM audio chunks from arbitrary media files via `ffmpeg` / `ffprobe`.
+/// Extracts 16kHz mono float32 PCM audio chunks from arbitrary media files via `ffmpeg` / `ffprobe`,
+/// with optional adaptive spectral/RNNoise denoising and ONNX `UVR-MDX-NET` vocal separation.
 #[derive(Debug, Clone)]
 pub struct FfmpegAudioExtractor {
     ffmpeg_bin: String,
@@ -100,6 +106,9 @@ pub struct FfmpegAudioExtractor {
     normalize_target_rms: Option<f32>,
     vocal_filter: bool,
     rnnoise_model_path: Option<PathBuf>,
+    models_dir: Option<PathBuf>,
+    vocal_separator: Arc<OnnxMdxVocalSeparator>,
+    enhancement_warning: Arc<Mutex<Option<String>>>,
 }
 
 impl Default for FfmpegAudioExtractor {
@@ -121,6 +130,9 @@ impl FfmpegAudioExtractor {
             normalize_target_rms: Some(0.08),
             vocal_filter: true,
             rnnoise_model_path: discover_rnnoise_model(&[]),
+            models_dir: None,
+            vocal_separator: Arc::new(OnnxMdxVocalSeparator::new()),
+            enhancement_warning: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -157,28 +169,60 @@ impl FfmpegAudioExtractor {
         self
     }
 
+    /// Configures the managed local models directory so optional `.rnnn` (RNNoise) and
+    /// `Kim_Vocal_2.onnx` (UVR MDX-Net) models are discovered live as soon as downloaded.
+    pub fn with_models_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        let dir_path = dir.into();
+        if self.rnnoise_model_path.is_none() {
+            self.rnnoise_model_path = discover_rnnoise_model(&[dir_path.as_path()]);
+        }
+        self.models_dir = Some(dir_path);
+        self
+    }
+
+    fn record_enhancement_warning(&self, msg: impl Into<String>) {
+        if let Ok(mut guard) = self.enhancement_warning.lock() {
+            *guard = Some(msg.into());
+        }
+    }
+
+    fn resolve_live_rnnoise_model(&self) -> Option<PathBuf> {
+        if let Some(ref explicit) = self.rnnoise_model_path {
+            if explicit.is_file() {
+                return Some(explicit.clone());
+            }
+        }
+        if let Some(ref dir) = self.models_dir {
+            return discover_rnnoise_model(&[dir.as_path()]);
+        }
+        discover_rnnoise_model(&[])
+    }
+
+    fn resolve_live_mdx_vocal_model(&self) -> Option<PathBuf> {
+        if let Some(ref dir) = self.models_dir {
+            return discover_mdx_vocal_model(&[dir.as_path()]);
+        }
+        discover_mdx_vocal_model(&[])
+    }
+
     /// Returns the primary active FFmpeg `-af` filter chain for this extractor configuration.
     pub fn active_filter_chain(&self) -> Option<String> {
         if !self.vocal_filter {
             return None;
         }
-        if let Some(ref model_path) = self.rnnoise_model_path {
-            if model_path.is_file() {
-                return Some(build_rnnoise_filter_chain(model_path));
-            }
+        if let Some(model_path) = self.resolve_live_rnnoise_model() {
+            return Some(build_rnnoise_filter_chain(&model_path));
         }
         Some(SPEECH_DENOISE_FILTER_CHAIN.to_string())
     }
 
-    fn filter_fallback_tiers(&self) -> Vec<Option<String>> {
-        if !self.vocal_filter {
+    fn filter_fallback_tiers(&self, mode: AudioEnhancementMode) -> Vec<Option<String>> {
+        if !self.vocal_filter || mode == AudioEnhancementMode::Off {
             return vec![None];
         }
         let mut tiers = Vec::with_capacity(4);
-        if let Some(ref model_path) = self.rnnoise_model_path {
-            if model_path.is_file() {
-                tiers.push(Some(build_rnnoise_filter_chain(model_path)));
-            }
+        if let Some(model_path) = self.resolve_live_rnnoise_model() {
+            tiers.push(Some(build_rnnoise_filter_chain(&model_path)));
         }
         tiers.push(Some(SPEECH_DENOISE_FILTER_CHAIN.to_string()));
         tiers.push(Some(VOCAL_PREFILTER_CHAIN.to_string()));
@@ -267,6 +311,141 @@ impl FfmpegAudioExtractor {
             ))
         })
     }
+
+    async fn extract_stereo_44k_pcm(
+        &self,
+        media_path: &Path,
+        chunk_index: u32,
+        extract_start_ms: u64,
+        extract_duration_ms: u64,
+    ) -> AvResult<Vec<f32>> {
+        let ss_arg = format!("{:.3}", extract_start_ms as f64 / 1000.0);
+        let dur_arg = format!("{:.3}", extract_duration_ms as f64 / 1000.0);
+        let sr_arg = MDX_SAMPLE_RATE.to_string();
+
+        let args = vec![
+            OsString::from("-nostdin"),
+            OsString::from("-hide_banner"),
+            OsString::from("-loglevel"),
+            OsString::from("error"),
+            OsString::from("-ss"),
+            OsString::from(ss_arg),
+            OsString::from("-i"),
+            media_path.as_os_str().to_os_string(),
+            OsString::from("-t"),
+            OsString::from(dur_arg),
+            OsString::from("-vn"),
+            OsString::from("-ac"),
+            OsString::from("2"),
+            OsString::from("-ar"),
+            OsString::from(sr_arg),
+            OsString::from("-f"),
+            OsString::from("f32le"),
+            OsString::from("pipe:1"),
+        ];
+
+        let output = self.run_ffmpeg(media_path, &args).await?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(AvError::MediaExtraction(format!(
+                "ffmpeg stereo 44.1kHz extraction exited with {} for chunk {chunk_index}: {}",
+                output.status,
+                stderr.trim()
+            )));
+        }
+
+        let samples: Vec<f32> = output
+            .stdout
+            .chunks_exact(4)
+            .map(|bytes| {
+                let value = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                if value.is_finite() {
+                    value
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+        Ok(samples)
+    }
+
+    async fn extract_mono_filtered_pcm(
+        &self,
+        media_path: &Path,
+        chunk_index: u32,
+        extract_start_ms: u64,
+        extract_duration_ms: u64,
+        mode: AudioEnhancementMode,
+    ) -> AvResult<Vec<f32>> {
+        let filter_tiers = self.filter_fallback_tiers(mode);
+        let mut succeeded_output: Option<std::process::Output> = None;
+        let mut last_failed_output: Option<std::process::Output> = None;
+
+        for (tier_idx, filter_chain) in filter_tiers.iter().enumerate() {
+            let args = self.build_extract_args_with_filter(
+                media_path,
+                extract_start_ms,
+                extract_duration_ms,
+                filter_chain.as_deref(),
+            );
+            let output = self.run_ffmpeg(media_path, &args).await?;
+            if output.status.success() {
+                succeeded_output = Some(output);
+                break;
+            }
+
+            if tier_idx + 1 < filter_tiers.len() {
+                let stderr = String::from_utf8_lossy(&output.stderr);
+                warn!(
+                    chunk_index,
+                    path = %media_path.display(),
+                    tier = tier_idx + 1,
+                    total_tiers = filter_tiers.len(),
+                    status = %output.status,
+                    stderr = %stderr.trim(),
+                    "ffmpeg audio filter tier failed; falling back to next tier"
+                );
+            }
+            last_failed_output = Some(output);
+        }
+
+        let output = match succeeded_output {
+            Some(out) => out,
+            None => {
+                let failed = last_failed_output.expect("filter_fallback_tiers is always non-empty");
+                let stderr = String::from_utf8_lossy(&failed.stderr);
+                return Err(AvError::MediaExtraction(format!(
+                    "ffmpeg exited with {} extracting chunk {chunk_index} of {}: {}",
+                    failed.status,
+                    media_path.display(),
+                    stderr.trim()
+                )));
+            }
+        };
+
+        let raw_bytes = &output.stdout;
+        if raw_bytes.len() % 4 != 0 {
+            warn!(
+                chunk_index,
+                remainder = raw_bytes.len() % 4,
+                "Trailing incomplete f32le PCM bytes from ffmpeg ignored"
+            );
+        }
+
+        let samples: Vec<f32> = raw_bytes
+            .chunks_exact(4)
+            .map(|bytes| {
+                let value = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                if value.is_finite() {
+                    value
+                } else {
+                    0.0
+                }
+            })
+            .collect();
+
+        Ok(samples)
+    }
 }
 
 #[async_trait]
@@ -333,6 +512,26 @@ impl AudioExtractor for FfmpegAudioExtractor {
         logical_end_ms: u64,
         overlap_ms: u64,
     ) -> AvResult<AudioChunk> {
+        self.extract_chunk_with_mode(
+            media_path,
+            chunk_index,
+            logical_start_ms,
+            logical_end_ms,
+            overlap_ms,
+            AudioEnhancementMode::Standard,
+        )
+        .await
+    }
+
+    async fn extract_chunk_with_mode(
+        &self,
+        media_path: &Path,
+        chunk_index: u32,
+        logical_start_ms: u64,
+        logical_end_ms: u64,
+        overlap_ms: u64,
+        mode: AudioEnhancementMode,
+    ) -> AvResult<AudioChunk> {
         if logical_end_ms <= logical_start_ms {
             return Err(AvError::InvalidInput(format!(
                 "logical_end_ms ({logical_end_ms}) must be greater than logical_start_ms ({logical_start_ms})"
@@ -349,76 +548,108 @@ impl AudioExtractor for FfmpegAudioExtractor {
             extract_start_ms,
             extract_duration_ms,
             sample_rate = self.sample_rate,
-            vocal_filter = self.vocal_filter,
+            mode = ?mode,
             "Extracting PCM audio chunk with ffmpeg"
         );
 
-        let filter_tiers = self.filter_fallback_tiers();
-        let mut succeeded_output: Option<std::process::Output> = None;
-        let mut last_failed_output: Option<std::process::Output> = None;
+        let mut samples = if mode == AudioEnhancementMode::VocalSeparation {
+            if let Some(model_path) = self.resolve_live_mdx_vocal_model() {
+                match self
+                    .extract_stereo_44k_pcm(
+                        media_path,
+                        chunk_index,
+                        extract_start_ms,
+                        extract_duration_ms,
+                    )
+                    .await
+                {
+                    Ok(stereo_44k) => {
+                        let sep = Arc::clone(&self.vocal_separator);
+                        let target_sr = self.sample_rate;
+                        let model_for_task = model_path.clone();
+                        let sep_res = tokio::task::spawn_blocking(move || {
+                            sep.separate_interleaved_44k_to_mono(
+                                &model_for_task,
+                                &stereo_44k,
+                                target_sr,
+                            )
+                        })
+                        .await
+                        .map_err(|e| {
+                            AvError::MediaExtraction(format!(
+                                "ONNX vocal separation task panicked: {e}"
+                            ))
+                        })
+                        .and_then(|inner| inner);
 
-        for (tier_idx, filter_chain) in filter_tiers.iter().enumerate() {
-            let args = self.build_extract_args_with_filter(
+                        match sep_res {
+                            Ok(vocals_16k) => {
+                                info!(
+                                    chunk_index,
+                                    model = %model_path.display(),
+                                    samples = vocals_16k.len(),
+                                    "Separated clean vocals via ONNX UVR-MDX-NET"
+                                );
+                                vocals_16k
+                            }
+                            Err(err) => {
+                                let msg = err.to_string();
+                                warn!(
+                                    chunk_index,
+                                    error = %msg,
+                                    "ONNX vocal separation unavailable; falling back to standard speech denoising"
+                                );
+                                self.record_enhancement_warning(msg);
+                                self.extract_mono_filtered_pcm(
+                                    media_path,
+                                    chunk_index,
+                                    extract_start_ms,
+                                    extract_duration_ms,
+                                    AudioEnhancementMode::Standard,
+                                )
+                                .await?
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        warn!(
+                            chunk_index,
+                            error = %err,
+                            "Stereo 44.1kHz extraction failed; falling back to standard speech denoising"
+                        );
+                        self.extract_mono_filtered_pcm(
+                            media_path,
+                            chunk_index,
+                            extract_start_ms,
+                            extract_duration_ms,
+                            AudioEnhancementMode::Standard,
+                        )
+                        .await?
+                    }
+                }
+            } else {
+                self.record_enhancement_warning(
+                    "未下载人声分离模型 (Kim_Vocal_2.onnx)，请先在「模型管家 → 其他可选模型」中下载；当前暂用标准语音降噪",
+                );
+                self.extract_mono_filtered_pcm(
+                    media_path,
+                    chunk_index,
+                    extract_start_ms,
+                    extract_duration_ms,
+                    AudioEnhancementMode::Standard,
+                )
+                .await?
+            }
+        } else {
+            self.extract_mono_filtered_pcm(
                 media_path,
+                chunk_index,
                 extract_start_ms,
                 extract_duration_ms,
-                filter_chain.as_deref(),
-            );
-            let output = self.run_ffmpeg(media_path, &args).await?;
-            if output.status.success() {
-                succeeded_output = Some(output);
-                break;
-            }
-
-            if tier_idx + 1 < filter_tiers.len() {
-                let stderr = String::from_utf8_lossy(&output.stderr);
-                warn!(
-                    chunk_index,
-                    path = %media_path.display(),
-                    tier = tier_idx + 1,
-                    total_tiers = filter_tiers.len(),
-                    status = %output.status,
-                    stderr = %stderr.trim(),
-                    "ffmpeg audio filter tier failed; falling back to next tier"
-                );
-            }
-            last_failed_output = Some(output);
-        }
-
-        let output = match succeeded_output {
-            Some(out) => out,
-            None => {
-                let failed = last_failed_output.expect("filter_fallback_tiers is always non-empty");
-                let stderr = String::from_utf8_lossy(&failed.stderr);
-                return Err(AvError::MediaExtraction(format!(
-                    "ffmpeg exited with {} extracting chunk {chunk_index} of {}: {}",
-                    failed.status,
-                    media_path.display(),
-                    stderr.trim()
-                )));
-            }
+                mode,
+            )
+            .await?
         };
-
-        let raw_bytes = &output.stdout;
-        if raw_bytes.len() % 4 != 0 {
-            warn!(
-                chunk_index,
-                remainder = raw_bytes.len() % 4,
-                "Trailing incomplete f32le PCM bytes from ffmpeg ignored"
-            );
-        }
-
-        let mut samples: Vec<f32> = raw_bytes
-            .chunks_exact(4)
-            .map(|bytes| {
-                let value = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-                if value.is_finite() {
-                    value
-                } else {
-                    0.0
-                }
-            })
-            .collect();
 
         if let Some(target_rms) = self.normalize_target_rms {
             normalize_rms(&mut samples, target_rms);
@@ -432,6 +663,17 @@ impl AudioExtractor for FfmpegAudioExtractor {
             sample_rate: self.sample_rate,
             samples,
         })
+    }
+
+    fn take_enhancement_warning(&self) -> Option<String> {
+        self.enhancement_warning
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
+    }
+
+    async fn unload_enhancement_models(&self) {
+        self.vocal_separator.unload();
     }
 }
 

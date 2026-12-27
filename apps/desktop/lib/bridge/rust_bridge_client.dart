@@ -45,6 +45,8 @@ abstract class AvBridgeClient {
 
   Future<void> notifySeek(String sessionId, int targetPositionMs);
 
+  Future<PipelineConfig?> getConfig();
+
   Future<void> updateConfig(String sessionId, PipelineConfig config);
 
   Future<CoverageMap> getCoverage(String sessionId);
@@ -393,6 +395,15 @@ class RustProcessBridgeClient implements AvBridgeClient {
       'session_id': sessionId,
       'target_position_ms': targetPositionMs,
     });
+  }
+
+  @override
+  Future<PipelineConfig?> getConfig() async {
+    final res = await _rpc('get_config');
+    if (res is Map<String, dynamic>) {
+      return PipelineConfig.fromJson(res);
+    }
+    return null;
   }
 
   @override

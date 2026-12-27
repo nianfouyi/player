@@ -129,6 +129,38 @@ impl ModelRegistry {
                 ],
                 description: "通用超轻量小模型，纯 CPU 设备兜底".to_string(),
             },
+            ModelSpec {
+                id: "uvr-mdx-kim-vocal-2".to_string(),
+                display_name: "UVR MDX-Net 人声分离 (Kim_Vocal_2)".to_string(),
+                kind: ModelKind::AudioEnhancement,
+                tier: HardwareTier::Standard,
+                file_name: "Kim_Vocal_2.onnx".to_string(),
+                size_bytes: 66_759_214,
+                min_ram_mb: 1_536,
+                sha256: None,
+                mirror_urls: vec![
+                    "https://hf-mirror.com/seanghay/uvr_models/resolve/main/Kim_Vocal_2.onnx".to_string(),
+                    "https://hf-mirror.com/Derur/UVR-models/resolve/main/Kim_Vocal_2.onnx".to_string(),
+                    "https://huggingface.co/seanghay/uvr_models/resolve/main/Kim_Vocal_2.onnx".to_string(),
+                ],
+                description: "ONNX 强力剥离 BGM 与伴奏，嘈杂/重配乐视频专用".to_string(),
+            },
+            ModelSpec {
+                id: "rnnoise-sh".to_string(),
+                display_name: "RNNoise 神经语音降噪 (sh.rnnn)".to_string(),
+                kind: ModelKind::AudioEnhancement,
+                tier: HardwareTier::CpuFallback,
+                file_name: "sh.rnnn".to_string(),
+                size_bytes: 120_000,
+                min_ram_mb: 64,
+                sha256: None,
+                mirror_urls: vec![
+                    "https://hf-mirror.com/thepytales/rnnoise-somnolent-hogwash-lora-edition/resolve/main/sh.rnnn".to_string(),
+                    "https://huggingface.co/thepytales/rnnoise-somnolent-hogwash-lora-edition/resolve/main/sh.rnnn".to_string(),
+                    "https://raw.githubusercontent.com/richardpl/arnndn-models/master/sh.rnnn".to_string(),
+                ],
+                description: "超轻量 RNN 语音降噪，抑制环境白噪、风声与底噪".to_string(),
+            },
         ]
     }
 

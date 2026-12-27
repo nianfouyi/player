@@ -1,4 +1,4 @@
-import 'dart:ui';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -8,6 +8,7 @@ import '../state/player_controller.dart';
 import '../theme/cinema_theme.dart';
 import 'ai_subtitle_popover.dart';
 import 'coverage_seek_bar.dart';
+import 'liquid_glass.dart';
 
 /// Auto-hiding frosted cinema bottom control dock featuring the 3px subtitle
 /// coverage heat bar, playback transport, AI Subtitle Status Capsule popover,
@@ -32,6 +33,17 @@ class _PlayerControlsBarState extends State<PlayerControlsBar> {
   final LayerLink _capsuleLink = LayerLink();
   OverlayEntry? _popoverEntry;
   bool _isHoveringBar = false;
+  SeekHoverInfo? _seekHoverInfo;
+
+  Color _coverageStateColor(CoverageState state) {
+    return switch (state) {
+      CoverageState.pending => CinemaColors.covPending,
+      CoverageState.processing => CinemaColors.covProcessing,
+      CoverageState.ready => CinemaColors.covReady,
+      CoverageState.noSpeech => CinemaColors.covNoSpeech,
+      CoverageState.failed => CinemaColors.covFailed,
+    };
+  }
 
   static const List<double> _speedOptions = <double>[
     0.5,
@@ -141,68 +153,67 @@ class _PlayerControlsBarState extends State<PlayerControlsBar> {
             widget.onInteractionChanged?.call(_isPopoverOpen);
           },
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(16),
-              child: BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
-                  decoration: BoxDecoration(
-                    color: CinemaColors.surfaceGlass,
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: CinemaColors.borderSubtle),
-                    boxShadow: const [
-                      BoxShadow(
-                        color: Color(0x88000000),
-                        blurRadius: 24,
-                        offset: Offset(0, 8),
-                      ),
-                    ],
-                  ),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      // Signature 3px Coverage Heat Bar + Seek Bar
-                      CoverageSeekBar(
-                        position: controller.position,
-                        duration: controller.duration,
-                        coverage: controller.coverage,
-                        aiEnabled: cfg.enabled,
-                        onSeek: controller.onSeek,
-                        onScrubStart: () =>
-                            widget.onInteractionChanged?.call(true),
-                        onScrubEnd: () => widget.onInteractionChanged
-                            ?.call(_isHoveringBar || _isPopoverOpen),
-                      ),
-                      const SizedBox(height: 6),
-
-                      // Main transport & utility controls row
-                      Row(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    LiquidGlassSurface(
+                      borderRadius: 18,
+                      blurSigma: 30,
+                      tintColor: CinemaColors.glassSurface,
+                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          // Play / Pause
-                          _TransportIconButton(
-                            icon: controller.isPlaying
-                                ? Icons.pause_rounded
-                                : Icons.play_arrow_rounded,
-                            tooltip: controller.isPlaying
-                                ? '暂停 (Space)'
-                                : '播放 (Space)',
-                            iconSize: 24,
-                            emphasized: true,
-                            onPressed: controller.hasMedia
-                                ? controller.togglePlayPause
-                                : null,
+                          // Compact 3px Coverage Heat Bar + Seek Bar
+                          CoverageSeekBar(
+                            position: controller.position,
+                            duration: controller.duration,
+                            coverage: controller.coverage,
+                            aiEnabled: cfg.enabled,
+                            onSeek: controller.onSeek,
+                            onHoverInfoChanged: (info) {
+                              if (mounted) {
+                                setState(() => _seekHoverInfo = info);
+                              }
+                            },
+                            onScrubStart: () =>
+                                widget.onInteractionChanged?.call(true),
+                            onScrubEnd: () => widget.onInteractionChanged
+                                ?.call(_isHoveringBar || _isPopoverOpen),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(height: 3),
 
-                          // Monospace Timecode
+                          // Compact transport & utility controls row
+                          Row(
+                            children: [
+                              // Clean, harmonized Play / Pause icon button
+                              LiquidGlassIconButton(
+                                icon: controller.isPlaying
+                                    ? Icons.pause_rounded
+                                    : Icons.play_arrow_rounded,
+                                tooltip: controller.isPlaying
+                                    ? '暂停 (Space)'
+                                    : '播放 (Space)',
+                                size: 28,
+                                iconSize: 20,
+                                circular: true,
+                                onTap: controller.hasMedia
+                                    ? controller.togglePlayPause
+                                    : null,
+                              ),
+                              const SizedBox(width: 8),
+
+                          // Compact Monospace Timecode
                           Text(
                             '${formatTimestampMs(controller.position.inMilliseconds)}'
                             ' / '
                             '${formatTimestampMs(controller.duration.inMilliseconds)}',
                             style: const TextStyle(
-                              fontSize: 12,
+                              fontSize: 11,
                               color: CinemaColors.textSecondary,
                               fontFeatures: [FontFeature.tabularFigures()],
                             ),
@@ -210,7 +221,7 @@ class _PlayerControlsBarState extends State<PlayerControlsBar> {
 
                           const Spacer(),
 
-                          // AI Subtitle Status Capsule: [✨ 离线字幕: 均衡 | 38%]
+                          // Compact AI Subtitle Capsule
                           CompositedTransformTarget(
                             link: _capsuleLink,
                             child: _AiStatusCapsule(
@@ -223,38 +234,56 @@ class _PlayerControlsBarState extends State<PlayerControlsBar> {
                             ),
                           ),
 
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 6),
 
                           // Dialogue Boost EQ Toggle
-                          _TransportIconButton(
+                          LiquidGlassIconButton(
                             icon: Icons.graphic_eq_rounded,
                             tooltip: controller.dialogueBoostEnabled
                                 ? '人声增强 EQ：已开启'
                                 : '人声增强 EQ：已关闭',
+                            size: 26,
+                            iconSize: 15,
+                            circular: true,
                             active: controller.dialogueBoostEnabled,
                             activeColor: CinemaColors.sky,
-                            onPressed: controller.toggleDialogueBoost,
+                            onTap: controller.toggleDialogueBoost,
                           ),
 
-                          const SizedBox(width: 4),
+                          const SizedBox(width: 2),
 
                           // Volume mute + compact inline slider
-                          _TransportIconButton(
+                          LiquidGlassIconButton(
                             icon: controller.isMuted || controller.volume <= 0
                                 ? Icons.volume_off_rounded
                                 : (controller.volume < 50
                                     ? Icons.volume_down_rounded
                                     : Icons.volume_up_rounded),
                             tooltip: controller.isMuted ? '取消静音' : '静音',
-                            onPressed: controller.toggleMute,
+                            size: 26,
+                            iconSize: 15,
+                            circular: true,
+                            onTap: controller.toggleMute,
                           ),
                           SizedBox(
-                            width: 66,
-                            child: Slider(
-                              value: controller.volume,
-                              min: 0,
-                              max: 100,
-                              onChanged: controller.setVolume,
+                            width: 50,
+                            height: 24,
+                            child: SliderTheme(
+                              data: SliderTheme.of(context).copyWith(
+                                trackHeight: 2.5,
+                                thumbShape: const RoundSliderThumbShape(
+                                  enabledThumbRadius: 4.5,
+                                ),
+                                overlayShape: const RoundSliderOverlayShape(
+                                  overlayRadius: 9,
+                                ),
+                              ),
+                              child: Slider(
+                                value: controller.volume,
+                                min: 0,
+                                max: 100,
+                                onChanged: controller.setVolume,
+                              ),
                             ),
                           ),
 
@@ -263,10 +292,11 @@ class _PlayerControlsBarState extends State<PlayerControlsBar> {
                           // Playback Speed Picker (0.5x - 3.0x)
                           PopupMenuButton<double>(
                             tooltip: '播放倍速',
-                            color: CinemaColors.surfaceElevated,
+                            color: const Color(0xF0FFFFFF),
                             surfaceTintColor: Colors.transparent,
+                            shadowColor: const Color(0x280F172A),
                             shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
+                              borderRadius: BorderRadius.circular(14),
                               side: const BorderSide(
                                 color: CinemaColors.borderSubtle,
                               ),
@@ -280,7 +310,7 @@ class _PlayerControlsBarState extends State<PlayerControlsBar> {
                                         0.01;
                                 return PopupMenuItem<double>(
                                   value: rate,
-                                  height: 34,
+                                  height: 32,
                                   child: Row(
                                     children: [
                                       SizedBox(
@@ -288,7 +318,7 @@ class _PlayerControlsBarState extends State<PlayerControlsBar> {
                                         child: selected
                                             ? const Icon(
                                                 Icons.check_rounded,
-                                                size: 15,
+                                                size: 14,
                                                 color: CinemaColors.emerald,
                                               )
                                             : null,
@@ -296,7 +326,7 @@ class _PlayerControlsBarState extends State<PlayerControlsBar> {
                                       Text(
                                         _formatRate(rate),
                                         style: TextStyle(
-                                          fontSize: 12.5,
+                                          fontSize: 12,
                                           fontWeight: selected
                                               ? FontWeight.w600
                                               : FontWeight.w400,
@@ -312,17 +342,21 @@ class _PlayerControlsBarState extends State<PlayerControlsBar> {
                             },
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: 8,
-                                vertical: 5,
+                                horizontal: 7,
+                                vertical: 3,
                               ),
                               decoration: BoxDecoration(
-                                color: Colors.white.withAlpha(10),
-                                borderRadius: BorderRadius.circular(7),
+                                color: Colors.white.withAlpha(150),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: Colors.white.withAlpha(220),
+                                  width: 0.85,
+                                ),
                               ),
                               child: Text(
                                 _formatRate(controller.playbackRate),
                                 style: const TextStyle(
-                                  fontSize: 11.5,
+                                  fontSize: 10.5,
                                   fontWeight: FontWeight.w600,
                                   color: CinemaColors.textPrimary,
                                   fontFeatures: [FontFeature.tabularFigures()],
@@ -331,20 +365,90 @@ class _PlayerControlsBarState extends State<PlayerControlsBar> {
                             ),
                           ),
 
-                          const SizedBox(width: 4),
+                          const SizedBox(width: 2),
 
                           // Fullscreen Toggle
-                          _TransportIconButton(
+                          LiquidGlassIconButton(
                             icon: controller.isFullscreen
                                 ? Icons.fullscreen_exit_rounded
                                 : Icons.fullscreen_rounded,
                             tooltip: controller.isFullscreen ? '退出全屏' : '全屏播放',
-                            onPressed: controller.toggleFullscreen,
+                            size: 26,
+                            iconSize: 15.5,
+                            circular: true,
+                            onTap: controller.toggleFullscreen,
                           ),
                         ],
                       ),
                     ],
                   ),
+                ),
+
+                    // Unclipped floating seek-preview Liquid Glass pill rendered ABOVE the dock
+                    if (_seekHoverInfo != null && shouldShow)
+                      Positioned(
+                        bottom: 66,
+                        left: math.max(
+                          0.0,
+                          math.min(
+                            math.max(0.0, _seekHoverInfo!.barWidth - 108),
+                            12 +
+                                _seekHoverInfo!.fraction *
+                                    _seekHoverInfo!.barWidth -
+                                54,
+                          ),
+                        ),
+                        child: IgnorePointer(
+                          child: LiquidGlassPill(
+                            blurSigma: 22,
+                            tintColor: CinemaColors.glassSurfaceDense,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4.5,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  formatTimestampMs(
+                                    _seekHoverInfo!.timestampMs,
+                                  ),
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: CinemaColors.textPrimary,
+                                    fontFeatures: [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                                if (_seekHoverInfo!.chunkState != null) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(
+                                      color: _coverageStateColor(
+                                        _seekHoverInfo!.chunkState!,
+                                      ),
+                                      shape: BoxShape.circle,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _seekHoverInfo!.chunkState!.label,
+                                    style: const TextStyle(
+                                      fontSize: 10.5,
+                                      color: CinemaColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
@@ -355,7 +459,7 @@ class _PlayerControlsBarState extends State<PlayerControlsBar> {
   }
 }
 
-class _AiStatusCapsule extends StatelessWidget {
+class _AiStatusCapsule extends StatefulWidget {
   const _AiStatusCapsule({
     required this.enabled,
     required this.presetShortLabel,
@@ -373,121 +477,100 @@ class _AiStatusCapsule extends StatelessWidget {
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) {
-    final borderColor = isOpen
-        ? CinemaColors.emerald
-        : enabled
-            ? CinemaColors.emerald.withAlpha(110)
-            : CinemaColors.borderSubtle;
-
-    final bgColor = enabled
-        ? CinemaColors.emerald.withAlpha(isOpen ? 46 : 26)
-        : Colors.white.withAlpha(10);
-
-    final label = enabled
-        ? '离线字幕: $presetShortLabel | $completionPercent%'
-        : '离线字幕: 已关闭';
-
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(999),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 160),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        decoration: BoxDecoration(
-          color: bgColor,
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: borderColor),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              Icons.auto_awesome_rounded,
-              size: 13.5,
-              color: enabled ? CinemaColors.emerald : CinemaColors.textMuted,
-            ),
-            const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-                color:
-                    enabled ? CinemaColors.textPrimary : CinemaColors.textMuted,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-            if (isProcessing) ...[
-              const SizedBox(width: 6),
-              const SizedBox(
-                width: 9,
-                height: 9,
-                child: CircularProgressIndicator(
-                  strokeWidth: 1.6,
-                  color: CinemaColors.sky,
-                ),
-              ),
-            ],
-            const SizedBox(width: 3),
-            Icon(
-              isOpen
-                  ? Icons.keyboard_arrow_down_rounded
-                  : Icons.keyboard_arrow_up_rounded,
-              size: 15,
-              color: CinemaColors.textSecondary,
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  State<_AiStatusCapsule> createState() => _AiStatusCapsuleState();
 }
 
-class _TransportIconButton extends StatelessWidget {
-  const _TransportIconButton({
-    required this.icon,
-    required this.tooltip,
-    required this.onPressed,
-    this.iconSize = 20,
-    this.emphasized = false,
-    this.active = false,
-    this.activeColor = CinemaColors.emerald,
-  });
-
-  final IconData icon;
-  final String tooltip;
-  final VoidCallback? onPressed;
-  final double iconSize;
-  final bool emphasized;
-  final bool active;
-  final Color activeColor;
+class _AiStatusCapsuleState extends State<_AiStatusCapsule> {
+  bool _hovered = false;
 
   @override
   Widget build(BuildContext context) {
-    return Tooltip(
-      message: tooltip,
-      child: InkWell(
-        onTap: onPressed,
-        borderRadius: BorderRadius.circular(8),
-        child: Container(
-          width: emphasized ? 36 : 32,
-          height: emphasized ? 36 : 32,
+    final enabled = widget.enabled;
+    final isOpen = widget.isOpen;
+
+    final borderColor = enabled
+        ? CinemaColors.emerald.withAlpha(isOpen ? 155 : (_hovered ? 138 : 120))
+        : (isOpen || _hovered
+            ? const Color(0x360F172A)
+            : const Color(0x240F172A));
+
+    final fillColor = enabled
+        ? CinemaColors.emerald.withAlpha(isOpen ? 40 : (_hovered ? 30 : 22))
+        : (isOpen || _hovered
+            ? const Color(0x1C0F172A)
+            : const Color(0x120F172A));
+
+    final label = enabled
+        ? 'AI 字幕 · ${widget.completionPercent}%'
+        : 'AI 字幕 · 关';
+
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3.5),
           decoration: BoxDecoration(
-            color: emphasized
-                ? Colors.white.withAlpha(20)
-                : (active ? activeColor.withAlpha(34) : Colors.transparent),
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(999),
+            color: fillColor,
+            border: Border.all(color: borderColor, width: 0.85),
+            boxShadow: (enabled || isOpen)
+                ? [
+                    BoxShadow(
+                      color: enabled
+                          ? CinemaColors.emerald.withAlpha(isOpen ? 40 : 18)
+                          : const Color(0x140F172A),
+                      blurRadius: isOpen ? 10 : 6,
+                      spreadRadius: -2,
+                    ),
+                  ]
+                : null,
           ),
-          alignment: Alignment.center,
-          child: Icon(
-            icon,
-            size: iconSize,
-            color: onPressed == null
-                ? CinemaColors.textMuted.withAlpha(110)
-                : active
-                    ? activeColor
-                    : CinemaColors.textPrimary,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.auto_awesome_rounded,
+                size: 12,
+                color: enabled ? CinemaColors.emerald : CinemaColors.textMuted,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: enabled
+                      ? CinemaColors.textPrimary
+                      : CinemaColors.textMuted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+              if (widget.isProcessing) ...[
+                const SizedBox(width: 5),
+                const SizedBox(
+                  width: 8,
+                  height: 8,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.4,
+                    color: CinemaColors.sky,
+                  ),
+                ),
+              ],
+              const SizedBox(width: 2),
+              Icon(
+                isOpen
+                    ? Icons.keyboard_arrow_down_rounded
+                    : Icons.keyboard_arrow_up_rounded,
+                size: 13.5,
+                color: CinemaColors.textSecondary,
+              ),
+            ],
           ),
         ),
       ),

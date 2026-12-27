@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use std::path::Path;
 
 use crate::{
-    AudioChunk, AvResult, ContextPair, DefensiveDecodingParams, RawAsrSegment, TranslationContext,
-    TranslationStyle, VadSpeechSpan,
+    AudioChunk, AudioEnhancementMode, AvResult, ContextPair, DefensiveDecodingParams,
+    RawAsrSegment, TranslationContext, TranslationStyle, VadSpeechSpan,
 };
 
 /// Probes media duration and extracts arbitrary time-window 16kHz mono PCM audio.
@@ -19,6 +19,37 @@ pub trait AudioExtractor: Send + Sync {
         logical_end_ms: u64,
         overlap_ms: u64,
     ) -> AvResult<AudioChunk>;
+
+    /// Extracts an audio chunk using the configured `AudioEnhancementMode` (raw, speech
+    /// denoising, or neural ONNX vocal separation). Defaults to delegating to `extract_chunk`.
+    async fn extract_chunk_with_mode(
+        &self,
+        media_path: &Path,
+        chunk_index: u32,
+        logical_start_ms: u64,
+        logical_end_ms: u64,
+        overlap_ms: u64,
+        _mode: AudioEnhancementMode,
+    ) -> AvResult<AudioChunk> {
+        self.extract_chunk(
+            media_path,
+            chunk_index,
+            logical_start_ms,
+            logical_end_ms,
+            overlap_ms,
+        )
+        .await
+    }
+
+    /// Returns and clears any non-fatal warning emitted by audio enhancement fallback
+    /// (for example, when `VocalSeparation` was requested but `Kim_Vocal_2.onnx` or
+    /// `libonnxruntime` is not installed yet).
+    fn take_enhancement_warning(&self) -> Option<String> {
+        None
+    }
+
+    /// Unloads any resident audio enhancement / vocal separation models from memory.
+    async fn unload_enhancement_models(&self) {}
 }
 
 /// Voice Activity Detection engine (Silero VAD ONNX or lightweight fallback) for VAD clamping.

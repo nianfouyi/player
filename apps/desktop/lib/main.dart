@@ -20,16 +20,21 @@ Future<void> main() async {
 
   if (Platform.isMacOS || Platform.isWindows || Platform.isLinux) {
     await windowManager.ensureInitialized();
-    const windowOptions = WindowOptions(
-      size: Size(1360, 820),
-      minimumSize: Size(960, 600),
+    final windowOptions = WindowOptions(
+      size: const Size(1280, 720),
+      minimumSize: const Size(800, 450),
       center: true,
-      backgroundColor: CinemaColors.canvas,
+      backgroundColor: Platform.isMacOS
+          ? Colors.transparent
+          : CinemaColors.canvas,
       skipTaskbar: false,
-      titleBarStyle: TitleBarStyle.normal,
-      title: 'AV Player — 离线日语 AI 字幕播放器',
+      titleBarStyle:
+          Platform.isMacOS ? TitleBarStyle.hidden : TitleBarStyle.normal,
+      windowButtonVisibility: true,
+      title: 'KotoSub',
     );
     await windowManager.waitUntilReadyToShow(windowOptions, () async {
+      await windowManager.setPreventClose(true);
       await windowManager.show();
       await windowManager.focus();
     });

@@ -86,6 +86,24 @@ impl Default for MemoryMode {
     }
 }
 
+/// Audio denoising / neural vocal separation strategy applied before VAD and ASR.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioEnhancementMode {
+    /// Raw extracted PCM + RMS normalization only (no denoising filter).
+    Off,
+    /// Fast real-time speech denoising (RNNoise `arnndn` if `.rnnn` installed, else FFmpeg `afftdn` + `speechnorm`).
+    Standard,
+    /// Full ONNX neural vocal separation (`UVR-MDX-NET Kim_Vocal_2`) to strip BGM/music/SFX before VAD & ASR.
+    VocalSeparation,
+}
+
+impl Default for AudioEnhancementMode {
+    fn default() -> Self {
+        Self::Standard
+    }
+}
+
 /// WhisperJAV-inspired defensive decoding parameters for noisy Japanese audio.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DefensiveDecodingParams {
@@ -142,6 +160,9 @@ pub struct PipelineConfig {
     pub seek_debounce_ms: u64,
     /// Dual-model memory coordination mode.
     pub memory_mode: MemoryMode,
+    /// Audio denoising / neural vocal separation mode applied before VAD & ASR.
+    #[serde(default)]
+    pub audio_enhancement: AudioEnhancementMode,
     /// Optional user-selected Japanese ASR model ID (`None` = auto-pick best installed).
     #[serde(default)]
     pub selected_asr_model_id: Option<String>,
@@ -168,6 +189,7 @@ impl Default for PipelineConfig {
             chunk_overlap_ms: 1_000,
             seek_debounce_ms: 800,
             memory_mode: MemoryMode::Parallel,
+            audio_enhancement: AudioEnhancementMode::Standard,
             selected_asr_model_id: None,
             selected_llm_model_id: None,
             custom_glossary: Vec::new(),

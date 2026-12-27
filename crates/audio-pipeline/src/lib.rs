@@ -1,10 +1,17 @@
 pub mod extractor;
+pub mod mdx_vocal;
 pub mod vad;
 
 pub use extractor::{
     build_rnnoise_filter_chain, discover_rnnoise_model, escape_ffmpeg_filter_path, normalize_rms,
     FfmpegAudioExtractor, DEFAULT_SAMPLE_RATE, PEAK_LIMIT, SPEECH_DENOISE_FILTER_CHAIN,
     VOCAL_PREFILTER_CHAIN,
+};
+pub use mdx_vocal::{
+    discover_mdx_vocal_model, fft_mixed_radix, ifft_mixed_radix, missing_onnxruntime_hint,
+    pack_mdx_stft_tensor, periodic_hann_window, resolve_onnxruntime_dylib,
+    run_windowed_mdx_separation, stereo_44k_to_mono_16k, unpack_mdx_istft_tensor, Complex64,
+    MdxNetParams, OnnxMdxVocalSeparator, MDX_SAMPLE_RATE,
 };
 #[cfg(feature = "onnx-vad")]
 pub use vad::SileroOnnxVadEngine;
@@ -260,6 +267,124 @@ mod tests {
             assert_eq!(
                 discover_rnnoise_model(&[temp_dir.as_path()]),
                 Some(rnnoise_path)
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&temp_dir);
+    }
+
+    #[test]
+    fn test_fft_7680_mixed_radix_roundtrip_accuracy() {
+        let n = 7680usize;
+        let orig: Vec<Complex64> = (0..n)
+            .map(|i| {
+                let t = i as f64 / 44_100.0;
+                let v = 0.5 * (2.0 * std::f64::consts::PI * 440.0 * t).sin()
+                    + 0.3 * (2.0 * std::f64::consts::PI * 1230.0 * t).cos();
+                Complex64::new(v, 0.0)
+            })
+            .collect();
+
+        let mut buf = orig.clone();
+        fft_mixed_radix(&mut buf);
+        ifft_mixed_radix(&mut buf);
+
+        let max_err = orig
+            .iter()
+            .zip(buf.iter())
+            .map(|(a, b)| (a.re - b.re).abs().max((a.im - b.im).abs()))
+            .fold(0.0_f64, f64::max);
+        assert!(
+            max_err < 1e-9,
+            "N=7680 mixed-radix FFT/IFFT max error too large: {max_err}"
+        );
+    }
+
+    #[test]
+    fn test_mdx_stft_istft_perfect_reconstruction_below_dim_f() {
+        // Use a compact MDX config with identical STFT/iSTFT mechanics for fast unit testing.
+        let params = MdxNetParams {
+            sample_rate: 44_100,
+            n_fft: 480,      // 32 * 3 * 5 (exercises exact same mixed-radix 2/3/5 path)
+            hop_length: 120, // 4x overlap
+            dim_f: 200,
+            dim_t: 32,
+            compensate: 1.0,
+        };
+        let len = params.chunk_samples();
+        let left: Vec<f32> = (0..len)
+            .map(|i| {
+                let t = i as f32 / 44_100.0;
+                0.4 * (TAU * 440.0 * t).sin() + 0.25 * (TAU * 1500.0 * t).cos()
+            })
+            .collect();
+        let right: Vec<f32> = (0..len)
+            .map(|i| {
+                let t = i as f32 / 44_100.0;
+                0.35 * (TAU * 660.0 * t).sin() - 0.2 * (TAU * 2200.0 * t).sin()
+            })
+            .collect();
+
+        let packed = pack_mdx_stft_tensor(&left, &right, &params);
+        assert_eq!(packed.len(), 4 * params.dim_f * params.dim_t);
+
+        let (rec_l, rec_r) = unpack_mdx_istft_tensor(&packed, len, &params);
+        assert_eq!(rec_l.len(), len);
+        assert_eq!(rec_r.len(), len);
+
+        // Verify interior samples reconstruct with near-zero error.
+        let margin = params.n_fft;
+        let max_err_l = left[margin..len - margin]
+            .iter()
+            .zip(&rec_l[margin..len - margin])
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+        let max_err_r = right[margin..len - margin]
+            .iter()
+            .zip(&rec_r[margin..len - margin])
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0_f32, f32::max);
+
+        assert!(max_err_l < 1e-3, "Left iSTFT error too high: {max_err_l}");
+        assert!(max_err_r < 1e-3, "Right iSTFT error too high: {max_err_r}");
+    }
+
+    #[test]
+    fn test_stereo_44k_to_mono_16k_preserves_duration_and_speech_energy() {
+        let dur_ms = 1_000u64;
+        let left = sine_wave(440.0, MDX_SAMPLE_RATE, dur_ms, 0.4);
+        let right = sine_wave(440.0, MDX_SAMPLE_RATE, dur_ms, 0.4);
+
+        let out = stereo_44k_to_mono_16k(&left, &right, 16_000);
+        assert!(
+            (out.len() as isize - 16_000).abs() <= 2,
+            "expected ~16000 samples, got {}",
+            out.len()
+        );
+        let out_rms = rms(&out);
+        let expected_rms = 0.4 / 2.0_f32.sqrt();
+        assert!(
+            (out_rms - expected_rms).abs() < 0.03,
+            "resampled RMS {out_rms} drifted from {expected_rms}"
+        );
+    }
+
+    #[test]
+    fn test_discover_mdx_vocal_model_finds_kim_vocal_2() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("system time")
+            .as_nanos();
+        let temp_dir = std::env::temp_dir().join(format!("av_player_mdx_dir_{unique}"));
+        std::fs::create_dir_all(&temp_dir).expect("create temp dir");
+
+        if std::env::var_os("AV_MDX_VOCAL_MODEL").is_none() {
+            assert!(discover_mdx_vocal_model(&[temp_dir.as_path()]).is_none());
+            let model_path = temp_dir.join("Kim_Vocal_2.onnx");
+            std::fs::write(&model_path, b"dummy onnx").expect("write dummy onnx");
+            assert_eq!(
+                discover_mdx_vocal_model(&[temp_dir.as_path()]),
+                Some(model_path)
             );
         }
 

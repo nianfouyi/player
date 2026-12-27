@@ -295,12 +295,17 @@ mod tests {
         ];
 
         // Valid with accidental numbering, prefix, and leaked EOS token
-        let raw_ok = "[1] 译文：喂，今天真的太谢谢你了。\n2. 明天还能见面吧？[end of text]";
+        let raw_ok = "[1] 译文：喂，今天真的太谢谢你了。\n2. 日：明天还能见面吧？[end of text]";
         let parsed = parse_aligned_lines(raw_ok, 2, &orig).unwrap();
         assert_eq!(
             parsed,
             vec!["喂，今天真的太谢谢你了。", "明天还能见面吧？"]
         );
+
+        // Handles combined `"日：... 中：..."` echo cleanly
+        let raw_combined = "日：ありがとう。 中：谢谢你。\n日文：明天见！";
+        let parsed_combined = parse_aligned_lines(raw_combined, 2, &orig).unwrap();
+        assert_eq!(parsed_combined, vec!["谢谢你。", "明天见！"]);
 
         // Count mismatch rejected
         let raw_short = "只有一行";

@@ -22,6 +22,7 @@ pub struct AvPlayerBackend {
     pub hardware: HardwareProfile,
     pub use_mock_engines: bool,
     pub asr_cli: Option<Arc<WhisperCliAsrEngine>>,
+    pub config_path: PathBuf,
 }
 
 static BACKEND: OnceLock<RwLock<Option<Arc<AvPlayerBackend>>>> = OnceLock::new();
@@ -44,10 +45,70 @@ fn resolve_data_dir(app_data_dir: &str) -> PathBuf {
     if !trimmed.is_empty() {
         return PathBuf::from(trimmed);
     }
-    if let Some(proj) = ProjectDirs::from("com", "avplayer", "av_player") {
+    if let Some(proj) = ProjectDirs::from("com", "kotosub", "kotosub") {
         return proj.data_local_dir().to_path_buf();
     }
-    std::env::temp_dir().join("av_player")
+    std::env::temp_dir().join("kotosub")
+}
+
+/// Automatically migrates downloaded models, saved settings (`config.json`), and subtitle cache
+/// from legacy `av_player` / `com.avplayer.avPlayerDesktop` directories into the new KotoSub
+/// data directory on first launch after renaming, using instant same-volume moves.
+fn migrate_legacy_data_dir_if_needed(target_dir: &Path) {
+    let mut legacy_candidates: Vec<PathBuf> = Vec::new();
+
+    if let Some(parent) = target_dir.parent() {
+        // macOS: ~/Library/Application Support/com.avplayer.avPlayerDesktop
+        legacy_candidates.push(parent.join("com.avplayer.avPlayerDesktop"));
+        // Linux: ~/.local/share/com.avplayer.av_player_desktop
+        legacy_candidates.push(parent.join("com.avplayer.av_player_desktop"));
+        if let Some(grandparent) = parent.parent() {
+            // Windows: %APPDATA%\com.avplayer\av_player_desktop
+            legacy_candidates.push(grandparent.join("com.avplayer").join("av_player_desktop"));
+        }
+    }
+    if let Some(proj) = ProjectDirs::from("com", "avplayer", "av_player") {
+        legacy_candidates.push(proj.data_local_dir().to_path_buf());
+    }
+
+    const MIGRATE_ENTRIES: &[&str] = &[
+        "models",
+        "config.json",
+        "subtitle_cache.sqlite",
+        "subtitle_cache.sqlite-wal",
+        "subtitle_cache.sqlite-shm",
+    ];
+
+    for legacy_dir in legacy_candidates {
+        if legacy_dir == target_dir || !legacy_dir.exists() {
+            continue;
+        }
+        let mut migrated_any = false;
+        for entry in MIGRATE_ENTRIES {
+            let src = legacy_dir.join(entry);
+            let dst = target_dir.join(entry);
+            if src.exists() && !dst.exists() {
+                if let Err(err) = std::fs::rename(&src, &dst) {
+                    tracing::warn!(
+                        src = %src.display(),
+                        dst = %dst.display(),
+                        error = %err,
+                        "Failed to migrate legacy data entry"
+                    );
+                } else {
+                    migrated_any = true;
+                }
+            }
+        }
+        if migrated_any {
+            tracing::info!(
+                from = %legacy_dir.display(),
+                to = %target_dir.display(),
+                "Migrated legacy app data into KotoSub data directory"
+            );
+            break;
+        }
+    }
 }
 
 /// Initializes (or re-initializes) the Rust player backend with SQLite cache,
@@ -55,20 +116,20 @@ fn resolve_data_dir(app_data_dir: &str) -> PathBuf {
 pub fn init_backend(app_data_dir: String, use_mock_engines: bool) -> AvResult<HardwareProfile> {
     let base_dir = resolve_data_dir(&app_data_dir);
     std::fs::create_dir_all(&base_dir)?;
+    migrate_legacy_data_dir_if_needed(&base_dir);
 
     let models_dir = base_dir.join("models");
     let db_path = base_dir.join("subtitle_cache.sqlite");
+    let config_path = base_dir.join("config.json");
 
     let hardware = HardwareProbe::detect();
-    let rnnoise_model = av_audio_pipeline::discover_rnnoise_model(&[models_dir.as_path()]);
-    let model_manager = Arc::new(ModelManager::new(models_dir));
+    let model_manager = Arc::new(ModelManager::new(models_dir.clone()));
     let cache = Arc::new(SubtitleCache::open(&db_path)?);
 
-    let mut config = PipelineConfig::default();
-    config.memory_mode = hardware.recommended_memory_mode;
+    let config = load_persisted_config(&config_path, hardware.recommended_memory_mode);
 
     let extractor: Arc<dyn AudioExtractor> =
-        Arc::new(FfmpegAudioExtractor::new().with_rnnoise_model(rnnoise_model));
+        Arc::new(FfmpegAudioExtractor::new().with_models_dir(models_dir));
     let vad: Arc<dyn VadEngine> = Arc::new(EnergyVadEngine::new());
 
     let use_gpu = hardware.gpu_backend != GpuBackend::CpuOnly;
@@ -102,6 +163,7 @@ pub fn init_backend(app_data_dir: String, use_mock_engines: bool) -> AvResult<Ha
         hardware: hardware.clone(),
         use_mock_engines,
         asr_cli,
+        config_path,
     });
 
     let mut guard = backend_slot()
@@ -263,10 +325,48 @@ pub fn get_config() -> AvResult<PipelineConfig> {
     Ok(backend.scheduler.get_config())
 }
 
-/// Replaces the active `PipelineConfig` and wakes the scheduler.
+/// Replaces the active `PipelineConfig`, persists it to `config.json`, and wakes the scheduler.
 pub fn update_config(config: PipelineConfig) -> AvResult<()> {
     let backend = get_backend()?;
+    if let Err(err) = save_persisted_config(&backend.config_path, &config) {
+        tracing::warn!(
+            path = %backend.config_path.display(),
+            error = %err,
+            "Failed persisting PipelineConfig to disk"
+        );
+    }
     backend.scheduler.update_config(config);
+    Ok(())
+}
+
+fn load_persisted_config(
+    config_path: &Path,
+    recommended_memory_mode: av_core_types::MemoryMode,
+) -> PipelineConfig {
+    if let Ok(raw) = std::fs::read_to_string(config_path) {
+        if let Ok(mut parsed) = serde_json::from_str::<PipelineConfig>(&raw) {
+            // Timing offset is per-video; start fresh at 0ms while keeping all user preferences.
+            parsed.subtitle_offset_ms = 0;
+            return parsed;
+        }
+    }
+    let mut cfg = PipelineConfig::default();
+    cfg.memory_mode = recommended_memory_mode;
+    cfg
+}
+
+fn save_persisted_config(config_path: &Path, config: &PipelineConfig) -> AvResult<()> {
+    if let Some(parent) = config_path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let mut to_save = config.clone();
+    to_save.subtitle_offset_ms = 0;
+    let payload = serde_json::to_string_pretty(&to_save)?;
+    let tmp_path = config_path.with_extension("json.tmp");
+    std::fs::write(&tmp_path, payload)?;
+    std::fs::rename(&tmp_path, config_path)?;
     Ok(())
 }
 
