@@ -5,8 +5,7 @@ on:
     branches:
       - main
     tags:
-      - "v*"
-      - "[0-9]*"
+      - "*"
   pull_request:
     branches:
       - main
@@ -97,7 +96,7 @@ jobs:
 
   build-macos:
     name: Build macOS (Universal)
-    runs-on: macos-15
+    runs-on: macos-latest
     permissions:
       contents: read
     env:
