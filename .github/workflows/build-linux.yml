@@ -1,4 +1,4 @@
-name: Build Linux (x64)
+name: Build Linux (.deb)
 
 on:
   push:
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Optional Git tag to checkout and attach to GitHub Release (e.g. 0.0.10)"
+        description: "Optional Git tag to checkout and attach .deb to GitHub Release (e.g. 0.0.10)"
         required: false
         default: ""
         type: string
@@ -26,7 +26,7 @@ env:
 
 jobs:
   build-linux:
-    name: Build Linux (x64)
+    name: Build Linux (.deb amd64)
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -61,7 +61,7 @@ jobs:
       - name: Run Rust workspace tests
         run: cargo test --workspace --locked
 
-      - name: Build Rust backend & AI worker (Linux x64)
+      - name: Build Rust backend & AI worker (Linux amd64)
         run: |
           cargo build --release --locked \
             -p av-rust-bridge --bin av-backend \
@@ -83,47 +83,140 @@ jobs:
         working-directory: apps/desktop
         run: flutter build linux --release
 
-      - name: Bundle Rust binaries and package Linux tarball
+      - name: Package Linux .deb installer
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
+          IS_TAG_REF: ${{ startsWith(github.ref, 'refs/tags/') }}
         run: |
+          set -euo pipefail
+
+          RAW_TAG=""
+          if [ -n "${INPUT_TAG}" ]; then
+            RAW_TAG="${INPUT_TAG}"
+          elif [ "${IS_TAG_REF}" = "true" ]; then
+            RAW_TAG="${REF_NAME}"
+          fi
+
+          if [ -n "${RAW_TAG}" ]; then
+            DEB_VERSION="${RAW_TAG#v}"
+          else
+            BASE_VER="$(grep -m1 '^version = ' Cargo.toml | sed -E 's/version = "([^"]+)"/\1/')"
+            DEB_VERSION="${BASE_VER:-0.1.0}~ci.${GITHUB_RUN_NUMBER}"
+          fi
+
+          if ! echo "${DEB_VERSION}" | grep -qE '^[0-9]'; then
+            DEB_VERSION="0.0.0~${DEB_VERSION}"
+          fi
+
+          DEB_NAME="kotosub_${DEB_VERSION}_amd64.deb"
           BUNDLE_DIR="apps/desktop/build/linux/x64/release/bundle"
-          cp target/release/av-backend "${BUNDLE_DIR}/av-backend"
-          cp target/release/av-ai-worker "${BUNDLE_DIR}/av-ai-worker"
-          chmod +x "${BUNDLE_DIR}/av-backend" "${BUNDLE_DIR}/av-ai-worker"
+          PKG_ROOT="dist/pkg"
 
-          mkdir -p dist/kotosub
-          cp -a "${BUNDLE_DIR}/." dist/kotosub/
-          tar -C dist -czf dist/kotosub-linux-x64.tar.gz kotosub
-          (cd dist && sha256sum kotosub-linux-x64.tar.gz > kotosub-linux-x64.tar.gz.sha256)
-          ls -lh dist/kotosub-linux-x64.tar.gz dist/kotosub-linux-x64.tar.gz.sha256
+          rm -rf dist
+          mkdir -p \
+            "${PKG_ROOT}/DEBIAN" \
+            "${PKG_ROOT}/opt/kotosub" \
+            "${PKG_ROOT}/usr/bin" \
+            "${PKG_ROOT}/usr/share/applications"
 
-      - name: Upload Linux artifact
+          # Copy Flutter release bundle and Rust backend binaries
+          cp -a "${BUNDLE_DIR}/." "${PKG_ROOT}/opt/kotosub/"
+          cp target/release/av-backend "${PKG_ROOT}/opt/kotosub/av-backend"
+          cp target/release/av-ai-worker "${PKG_ROOT}/opt/kotosub/av-ai-worker"
+          chmod 755 \
+            "${PKG_ROOT}/opt/kotosub/kotosub" \
+            "${PKG_ROOT}/opt/kotosub/av-backend" \
+            "${PKG_ROOT}/opt/kotosub/av-ai-worker"
+
+          # CLI launcher symlink
+          ln -s /opt/kotosub/kotosub "${PKG_ROOT}/usr/bin/kotosub"
+
+          # Desktop icons
+          ICON_SRC_DIR="apps/desktop/macos/Runner/Assets.xcassets/AppIcon.appiconset"
+          for size in 16 32 64 128 256 512; do
+            if [ -f "${ICON_SRC_DIR}/app_icon_${size}.png" ]; then
+              mkdir -p "${PKG_ROOT}/usr/share/icons/hicolor/${size}x${size}/apps"
+              install -m 644 \
+                "${ICON_SRC_DIR}/app_icon_${size}.png" \
+                "${PKG_ROOT}/usr/share/icons/hicolor/${size}x${size}/apps/kotosub.png"
+            fi
+          done
+
+          # Desktop entry
+          cat > "${PKG_ROOT}/usr/share/applications/kotosub.desktop" <<'EOF'
+          [Desktop Entry]
+          Name=KotoSub
+          Comment=Offline Japanese to Chinese AI Subtitle Desktop Video Player
+          Exec=/opt/kotosub/kotosub %F
+          Icon=kotosub
+          Terminal=false
+          Type=Application
+          Categories=AudioVideo;Video;Player;
+          MimeType=video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;
+          StartupWMClass=com.kotosub.desktop
+          EOF
+          chmod 644 "${PKG_ROOT}/usr/share/applications/kotosub.desktop"
+
+          # Debian control metadata
+          INSTALLED_SIZE="$(du -sk "${PKG_ROOT}/opt" "${PKG_ROOT}/usr" | awk '{s+=$1} END {print s}')"
+          cat > "${PKG_ROOT}/DEBIAN/control" <<EOF
+          Package: kotosub
+          Version: ${DEB_VERSION}
+          Section: video
+          Priority: optional
+          Architecture: amd64
+          Installed-Size: ${INSTALLED_SIZE}
+          Maintainer: KotoSub Contributors <https://github.com/nianfouyi/player>
+          Depends: libgtk-3-0t64 | libgtk-3-0, libmpv2 | libmpv1, libepoxy0, liblzma5, libxi6, libx11-6
+          Recommends: ffmpeg, zenity | kdialog
+          Description: KotoSub offline Japanese to Chinese AI subtitle video player
+           Offline-first desktop video player powered by Flutter, libmpv (media_kit),
+           and Rust with Seek-First subtitle scheduling, VAD clamping, and local AI
+           transcription and translation.
+          EOF
+          chmod 755 "${PKG_ROOT}/DEBIAN"
+          chmod 644 "${PKG_ROOT}/DEBIAN/control"
+
+          dpkg-deb --build --root-owner-group "${PKG_ROOT}" "dist/${DEB_NAME}"
+          (cd dist && sha256sum "${DEB_NAME}" > "${DEB_NAME}.sha256")
+          ls -lh "dist/${DEB_NAME}" "dist/${DEB_NAME}.sha256"
+
+          # Verify generated .deb installs cleanly
+          dpkg-deb --info "dist/${DEB_NAME}"
+          sudo apt-get install -y "./dist/${DEB_NAME}"
+          test -x /usr/bin/kotosub
+          test -x /opt/kotosub/av-backend
+          test -x /opt/kotosub/av-ai-worker
+
+      - name: Upload Linux .deb artifact
         uses: actions/upload-artifact@v7
         with:
-          name: kotosub-linux-x64
+          name: kotosub-linux-amd64-deb
           path: |
-            dist/kotosub-linux-x64.tar.gz
-            dist/kotosub-linux-x64.tar.gz.sha256
+            dist/*.deb
+            dist/*.deb.sha256
           if-no-files-found: error
 
   release-linux:
-    name: Publish Linux Release
+    name: Publish Linux Release (.deb)
     needs: [build-linux]
     if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.tag != '')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
-      - name: Download Linux artifact
+      - name: Download Linux .deb artifact
         uses: actions/download-artifact@v8
         with:
-          name: kotosub-linux-x64
+          name: kotosub-linux-amd64-deb
           path: artifacts
 
-      - name: Publish Linux assets to GitHub Release
+      - name: Publish Linux .deb to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
           files: |
-            artifacts/kotosub-linux-x64.tar.gz
-            artifacts/kotosub-linux-x64.tar.gz.sha256
+            artifacts/*.deb
+            artifacts/*.deb.sha256
